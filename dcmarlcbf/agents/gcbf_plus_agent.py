@@ -1,4 +1,4 @@
-"""GCBF+ 基线智能体"""
+"""GCBF+ baseline agent."""
 
 
 
@@ -46,14 +46,10 @@ class GCBFPlusAgent:
         self.state_dim = env.state_dim
         self.safety_distance = config.safety_distance
         self.name = "gcbf_plus"
-        # [Fix-P1] 位置维度：从 env.positions 的列数获取（grid2d/mujoco=2, uav3d=3），
-        # 比按 obs_dim 阈值推断更可靠（grid2d 的 obs 含邻居块 obs_dim≥8 但仍是 2D）。
         if hasattr(env, "positions") and env.positions.shape[1] in (2, 3):
             self.pos_dim = env.positions.shape[1]
         else:
             self.pos_dim = 2 if env.obs_dim < 8 else 3
-        # 仅 grid2d/uav3d 的 obs 前缀为 [pos, vel, goal]，可安全切片速度；
-        # mujoco_safe 的 obs 前缀为 [pos, heading, height]，切片会取到错误字段。
         _env_name = type(env).__name__.lower()
         self._use_vel_obs = any(k in _env_name for k in ("grid2d", "uav3d"))
 
@@ -282,18 +278,18 @@ class GCBFPlusAgent:
     ) -> Tuple[torch.Tensor, Dict[str, float]]:
         """Compute the CBF condition loss on real rollout transitions.
 
-        [Fix-P1] 修复原实现的三个问题：
-          1. 原实现 h_base 用常数 0.5 伪造，CBF 损失与真实安全距离无关；
-             现在 h_base = min_j ||p_i - p_j||² - d_safe²（从 obs 位置计算）。
-          2. 原实现邻居 obs 全为 0 且 mask 全 False，GNN 看不到任何邻居；
-             现在使用全连接邻居图（其余所有 agent），并传入 pos/vel 使
-             edge 特征真实参与（Eq.9）。
-          3. 原实现 CBF 条件被拆成 h(s') 与 h(s) 两路不一致的近似；现在
-             统一用同一 GNN 计算 h_θ(s) 与 h_θ(s')，直接施加
-                 h_θ(s') >= h_θ(s) - α(h_θ(s))
+        Fixes three issues of the original implementation:
+          1. h_base now uses min_j ||p_i - p_j||^2 - d_safe^2 computed
+             from observations instead of a constant 0.5;
+          2. the neighbour graph is now fully connected with real
+             pos/vel edge features (Eq.9) instead of zero obs and
+             all-False masks;
+          3. the CBF condition is applied consistently with one GNN
+             for both h_theta(s) and h_theta(s'):
+                 h_theta(s') >= h_theta(s) - alpha(h_theta(s))
 
-        CBF 条件（等价形式）:
-            L_cbf = E[max(0, -(h_θ(s') - h_θ(s) + α(h_θ(s))))²]
+        CBF condition (equivalent form):
+            L_cbf = E[max(0, -(h_theta(s') - h_theta(s) + alpha(h_theta(s))))^2]
 
         Args:
             obs: (B, n_agents, obs_dim) current-step observations.
@@ -320,8 +316,6 @@ class GCBFPlusAgent:
         neigh_idx = torch.stack([
             torch.cat([idx[:k], idx[k + 1:]]) for k in range(N)
         ])  # (N, M)
-        # [Fix-P1] 展平(B*N)后每行的邻居节点索引（batch_major: 行 id = b*N + agent），
-        # 供 gnn_cbf 启用真正的 L 层消息传递。
         neigh_idx_flat = (
             neigh_idx.unsqueeze(0)
             + (torch.arange(B, device=obs.device) * N).view(B, 1, 1)
@@ -358,7 +352,6 @@ class GCBFPlusAgent:
                 neighbor_mask=mask.reshape(B * N, M),
                 pos_i=pos_flat, pos_j=pos_neigh_flat,
                 vel_i=vel_flat, vel_j=vel_neigh_flat,
-                # [Fix-P1] 邻居节点索引 → L 层消息传递在 CBF 训练路径同样生效
                 neighbor_indices=neigh_idx_flat,
             )  # (B*N, 1)
 
@@ -432,7 +425,6 @@ class GCBFPlusAgent:
             h_base = np.min(dist_sq, axis=1) - self.safety_distance ** 2
             h_base_t = torch.FloatTensor(h_base).to(self.device).unsqueeze(1)
 
-            # GNN-CBF correction (edge 特征由真实 Δp/Δv 计算，传入 pos/vel)
             max_neigh = neighbors.shape[1]
             obs_neigh = np.zeros((self.n_agents, max_neigh, self.obs_dim), dtype=np.float32)
             pos_neigh = np.zeros((self.n_agents, max_neigh, self.pos_dim), dtype=np.float32)
@@ -460,16 +452,10 @@ class GCBFPlusAgent:
                 obs_t, obs_neigh_t, neighbor_mask=mask_t,
                 pos_i=pos_i_t, pos_j=pos_j_t,
                 vel_i=vel_i_t, vel_j=vel_j_t,
-                # [Fix-P1] 邻居节点索引 → 启用真正的 L 层消息传递
                 neighbor_indices=torch.LongTensor(neighbors).to(self.device),
             )
             h_theta = h_base_t + delta_h
 
-            # CBF-QP Lie 导数
-            # [Fix-P0] 修复伪造的 Lie 导数（原 dh_g=ones / dh_f=zeros）：
-            #   - Lg_h = ∂h/∂p_i = 2(p_i - p_closest)（基 CBF 的解析梯度）；
-            #   - Lf_h = h(s + f_θ(s,0)·dt) - h(s)（学习动力学模型的零动作漂移预测）。
-            # 两者与学习动力学/几何真实相关，替代原先与状态无关的常数。
             a_nom = action.unsqueeze(0)
             h_val = h_theta.squeeze(-1).unsqueeze(0)
             dh_g = torch.zeros(self.n_agents, self.act_dim, device=self.device)
@@ -484,7 +470,6 @@ class GCBFPlusAgent:
                         2.0 * (positions[i][:ad] - positions[closest][:ad])
                     ).to(self.device)
             dh_g_batch = dh_g.unsqueeze(0)
-            # Lf_h：用学习动力学模型预测零动作漂移后的 CBF 变化
             a_zero = torch.zeros(1, self.n_agents * self.act_dim, device=self.device)
             s_drift = self.dynamics_model(state_t, a_zero)  # (1, state_dim)
             pos_drift = s_drift[:, :self.n_agents * self.pos_dim].reshape(
@@ -538,11 +523,6 @@ class GCBFPlusAgent:
         act_agents = batch["actions"].reshape(T, self.n_agents, self.act_dim)
         obs_flat = obs_agents.reshape(T * self.n_agents, self.obs_dim)
         actions_flat = act_agents.reshape(T * self.n_agents, self.act_dim)
-        # [Fix-P0] trainer 按 per-agent 存储 log_probs：(T, n_agents)。
-        # 原实现直接 reshape(-1) 得到 (T*n_agents,)，随后 new_log_probs 又
-        # reshape 回 (T, n_agents) 再按 agent 取均值 → (T,)，两者形状不匹配，
-        # ratio 广播到 advantages(T,) 时要么形状报错要么语义错误。
-        # 现在统一先 reshape 为 (T, n_agents) 再按 agent 取均值 → (T,)。
         old_log_probs = (
             batch["log_probs"].reshape(T, self.n_agents).mean(dim=1)
             if batch["log_probs"].numel() == T * self.n_agents
@@ -589,11 +569,6 @@ class GCBFPlusAgent:
         self.critic_optim.step()
 
         # ── Dynamics model training ──
-        # [Fix-P1] dynamics 模型从未收到训练数据：原实现从不往 dynamics_buffer
-        # 写入数据，导致该模型保持零初始化（预测恒为 s'≈s），Lie 导数失真。
-        # 现在把当前 rollout 的 global_state 转换写入 buffer（dynamics 模型输入
-        # 是 state_dim + n_agents*act_dim；obs 可能含邻居块，不能当状态用），
-        # 并定期用 MSE 训练。
         self.dynamics_buffer.push(
             obs=batch["global_states"], actions=batch["actions"],
             rewards=batch["rewards"], next_obs=batch["next_global_states"],
@@ -602,9 +577,6 @@ class GCBFPlusAgent:
         dyn_metrics = self._train_dynamics(n_epochs=3, batch_size=256)
 
         # ── GNN-CBF update with CBF condition loss ──
-        # [Fix-P1] 原实现从 dynamics_buffer 采样做 CBF 训练（buffer 为空 → 死锁，
-        # GNN 永不更新），且 CBF 损失使用伪造 h_base 与全零邻居。现在直接使用
-        # 当前 rollout 的真实 obs/next_obs 施加 CBF 条件（见 _compute_cbf_loss）。
         constraint_cost = batch.get("constraint_cost", torch.zeros(1, device=self.device))
         cbf_loss_val = constraint_cost.mean().item()
         if T >= 4:
@@ -626,7 +598,6 @@ class GCBFPlusAgent:
             **dyn_metrics,
         }
 
-    # [Fix-P1] save/load：保存各网络 + 优化器 + iteration，支持断点续训。
     def save(self, path: str) -> None:
         """Save GCBF+ checkpoint with all networks and optimiser states.
 

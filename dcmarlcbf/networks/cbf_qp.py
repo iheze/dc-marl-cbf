@@ -1,4 +1,4 @@
-"""CBF-QP 安全滤波解析求解器"""
+"""Analytical CBF-QP safety filter solver."""
 
 
 
@@ -34,8 +34,6 @@ class CBFQPSolver:
         n_agents: int,
         action_dim: int = 2,
     ) -> None:
-        # [Fix-P2] 删除 use_osqp_fallback：solve() 仅走解析解路径
-        # （identity/weighted），solve_osqp 为死代码，相关标志从未被检查，一并移除。
         self.n_agents = n_agents
         self.action_dim = action_dim
 
@@ -51,19 +49,19 @@ class CBFQPSolver:
         """Solve CBF-QP for all agents in batch.
 
         Args:
-            a_nom: (batch, n_agents, act_dim) – nominal actions from policy.
-            h_value: (batch, n_agents) – CBF values h(s)
-                （仅用于日志/占位，当前 identity/weighted 解析解均未读取；
-                保留该参数以兼容 agent 调用方，见 _solve_analytical_*）。
-            dh_ds_f: (batch, n_agents) – Lie derivative Lf h = (dh/ds) f(s).
-            dh_ds_g: (batch, n_agents, act_dim) – Lie derivative Lg h = (dh/ds) g(s).
-            alpha_h: (batch, n_agents) – alpha(h(s)), class-K function value.
-            P: (batch, n_agents, act_dim, act_dim) – weighting matrix, or None
+            a_nom: (batch, n_agents, act_dim) - nominal actions from policy.
+            h_value: (batch, n_agents) - CBF values h(s); kept for logging
+                and interface compatibility (not read by the current
+                analytical solvers).
+            dh_ds_f: (batch, n_agents) - Lie derivative Lf h = (dh/ds) f(s).
+            dh_ds_g: (batch, n_agents, act_dim) - Lie derivative Lg h = (dh/ds) g(s).
+            alpha_h: (batch, n_agents) - alpha(h(s)), class-K function value.
+            P: (batch, n_agents, act_dim, act_dim) - weighting matrix, or None
                for identity weighting.
 
         Returns:
-            a_star: (batch, n_agents, act_dim) – safe actions.
-            slack: (batch, n_agents) – slack variable values (0 if feasible).
+            a_star: (batch, n_agents, act_dim) - safe actions.
+            slack: (batch, n_agents) - slack variable values (0 if feasible).
         """
         B, N, A = a_nom.shape
 
@@ -121,9 +119,6 @@ class CBFQPSolver:
         # Compute correction: delta = (residual / ||Lg_h||^2) * Lg_h
         # Only apply where infeasible AND Lg_h is non-zero
         eps = 1e-8
-        # [Fix-P2] 数值窗口：奇异判定阈值与 clamp 阈值分离（singular_eps=10*eps），
-        # 并对 correction_scale 幅度做 clamp，防止 Lg_norm_sq 略大于 eps 时
-        # 修正量爆炸（原实现 correction_scale 可达 residual/1e-8 ≈ 1e8）。
         singular_eps = 10 * eps
         max_scale = 10.0
         safe_Lg_norm = Lg_norm_sq.clamp(min=eps)
@@ -138,21 +133,16 @@ class CBFQPSolver:
         slack = torch.zeros(B, N, device=a_nom.device, dtype=a_nom.dtype)
 
         if singular_infeasible.any():
-            # 松弛变量仅用于记录/日志（info.slack），解析解未在目标中实现松弛惩罚；
-            # 最优 slack = max(0, b - Lg_h @ a_nom)（当 Lg_h ≈ 0 时）
             slack_val = (-residual).clamp(min=0.0)
             slack = torch.where(singular_infeasible, slack_val, slack)
-            # [Fix-P3] 注释修正：奇异不可行时动作置零（刹车），见下方分支，
-            # 而非“a* = a_nom”——原注释与实现不符。
 
         # Safe action: a* = a_nom - correction (correction_scale is negative)
         a_star = a_nom - correction  # (B, N, A)
 
-        # [Fix-P1] 奇异不可行时使用零动作（刹车），比继续冲撞更安全
         if singular_infeasible.any():
             a_star = torch.where(
                 singular_infeasible.unsqueeze(-1).expand_as(a_star),
-                torch.zeros_like(a_star),  # 刹车
+                torch.zeros_like(a_star),
                 a_star,
             )
 
@@ -215,13 +205,10 @@ class CBFQPSolver:
 
         # Compute multiplier (only for infeasible cases)
         eps = 1e-8
-        # [Fix-P2] 数值窗口：奇异判定阈值独立为 singular_eps=10*eps，
-        # mu 幅度 clamp 到 [0, max_scale]，防止 denom 略大于 eps 时乘子爆炸。
         singular_eps = 10 * eps
         max_scale = 10.0
         safe_denom = denom.clamp(min=eps)
-        # [Fix-F1] mu >= 0: 约束违反时 numer > 0，需保留正值修正（原 clamp(max=0.0) 导致修正完全不生效）
-        mu = (numer / safe_denom).clamp(min=0.0, max=max_scale)  # (B, N), mu >= 0，保留infeasible时的正值修正
+        mu = (numer / safe_denom).clamp(min=0.0, max=max_scale)
 
         # Correction: a* = a_nom + mu * P^{-1} Lg_h^T
         correction = mu.unsqueeze(-1) * P_inv_Lg  # (B, N, A)
@@ -243,17 +230,12 @@ class CBFQPSolver:
                 (-numer).clamp(min=0.0),
                 slack,
             )
-            # [Fix-P1] 奇异不可行时使用零动作（刹车），比继续冲撞更安全
             a_star = torch.where(
                 singular_infeasible.unsqueeze(-1).expand_as(a_star),
-                torch.zeros_like(a_star),  # 刹车
+                torch.zeros_like(a_star),
                 a_star,
             )
 
         return a_star, slack
 
-    # [Fix-P2] 已删除死代码：solve_osqp（solve() 仅走 identity/weighted 两条
-    # 解析解路径，从不调用该方法，use_osqp_fallback 标志也从未被检查）
-    # 与 compute_cbf_loss（无任何调用点，各 agent 均使用各自的私有
-    # _compute_cbf_loss），相关参数/依赖（osqp 等）一并移除。
 

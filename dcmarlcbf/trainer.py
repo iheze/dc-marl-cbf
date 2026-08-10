@@ -1,4 +1,4 @@
-"""DC-MARL-CBF 训练主循环"""
+"""DC-MARL-CBF training main loop."""
 
 
 
@@ -47,8 +47,6 @@ class Trainer:
         self.agent = agent
         self.config = config
         self.log_dir = log_dir
-        # [Fix-P2] 日志中的方法名取真实 agent 类名（此前硬编码 "dcmarlcbf"，
-        # 训练 cbs/maddpg/macpo 等基线时日志元数据错误）
         self.method_name = type(agent).__name__.lower()
 
         # Create log directory
@@ -203,9 +201,6 @@ class Trainer:
                 self._save_checkpoint(f"checkpoint_{iteration}.pt")
 
         # Final evaluation with best checkpoint (if any).
-        # [优化] 训练后期 PPO 优势收敛后策略易在高原上漂移退化（grid2d 实测
-        # best_success_rate=66.7% 但末次权重 sr=0%）。结束时应以训练中表现
-        # 最好的权重（best.pt）评估作为最终结果，而不是末次漂移后的权重。
         best_path = os.path.join(self.log_dir, "best.pt")
         if self.best_success_rate > 0.0 and os.path.exists(best_path):
             if hasattr(self.agent, 'load'):
@@ -264,7 +259,6 @@ class Trainer:
             # Create seed-specific log directory
             seed_log_dir = os.path.join(self.log_dir, f"seed_{current_seed}")
             os.makedirs(seed_log_dir, exist_ok=True)
-            # 关闭上一个 seed 的日志句柄，避免文件句柄泄漏
             if self._log_file is not None and not self._log_file.closed:
                 self._log_file.close()
             self._log_path = os.path.join(seed_log_dir, "metrics.jsonl")
@@ -418,18 +412,15 @@ class Trainer:
 
             obs_list.append(torch.FloatTensor(obs_flat))
             actions_list.append(torch.FloatTensor(actions_flat))
-            # [Fix-P0] 使用均值代替求和，保持奖励量级合理，避免agent数量影响奖励尺度
             rewards_list.append(rewards_t.mean(dim=-1, keepdim=True))
             next_obs_list.append(torch.FloatTensor(next_obs_flat))
-            # [Fix-P0] 只有全部agent完成才标记done，避免一个agent完成即结束全部
             dones_list.append(dones_t.all(dim=-1, keepdim=True).float())
 
             # Log probs and values
             log_prob = act_info.get("log_prob", np.zeros(n_agents))
             value = act_info.get("value", 0.0)
             cost_value = act_info.get("cost_value", 0.0)
-            # [Fix-P0] 保留per-agent log_prob，与reward均值聚合方式一致
-            log_probs_list.append(torch.FloatTensor(log_prob))  # (n_agents,) 而非标量
+            log_probs_list.append(torch.FloatTensor(log_prob))
             values_list.append(torch.FloatTensor([value]))
             cost_values_list.append(torch.FloatTensor([cost_value]))
 
@@ -439,8 +430,6 @@ class Trainer:
                 violation = np.maximum(0.0, -cbf_vals).mean()
                 constraint_costs.append(torch.FloatTensor([violation]))
             else:
-                # [Fix-P0] 基线方法无 cbf_value：从 step_info 提取真实约束违反/碰撞，
-                # 避免约束成本恒为 0 导致 MACPO / MAPPO-Lagrangian 约束机制退化
                 violation = 0.0
                 if "constraint_violations" in step_info:
                     violation = float(np.mean(
@@ -604,7 +593,6 @@ class Trainer:
                     break
 
             collision_rates.append(ep_collisions / max(ep_steps, 1))
-            # 使用per-agent成功率
             if hasattr(self.env, 'reached_goal'):
                 individual_sr = float(np.mean(self.env.reached_goal))
             elif hasattr(self.env, 'task_complete'):
@@ -640,16 +628,14 @@ class Trainer:
     def _update_curriculum(self, iteration: int) -> None:
         """Adjust environment difficulty based on training iteration.
 
-        [Fix] 统一使用 config.get_curriculum_difficulty() 计算难度，
-        避免硬编码阶段与 config.py 中 curriculum_stages 双重逻辑。
-
-        Only applies to environments that expose a ``difficulty`` attribute
-        (e.g. Grid2DEnv).  For other environments this is a no-op.
+        Uses config.get_curriculum_difficulty() as the single source
+        of truth to avoid duplicated stage logic. Only applies to
+        environments that expose a ``difficulty`` attribute (e.g.
+        Grid2DEnv); no-op elsewhere.
         """
         if not hasattr(self.env, 'difficulty'):
             return
 
-        # 统一从 config 获取课程难度（支持可配置的 curriculum_stages）
         new_difficulty = self.config.get_curriculum_difficulty(iteration)
 
         if self.env.difficulty != new_difficulty:

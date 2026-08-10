@@ -1,4 +1,4 @@
-"""MADDPG 基线智能体"""
+"""MADDPG baseline agent."""
 
 
 
@@ -222,12 +222,11 @@ class MADDPGAgent:
         config: TrainConfig.
     """
 
-    # [Fix-P3] 训练超参数默认值抽出为类常量并加注释，避免魔法数字散落
-    TAU: float = 0.005            # Polyak 软更新系数（目标网络更新速率）
-    BATCH_SIZE: int = 256         # 回放缓冲采样的 mini-batch 大小
-    WARMUP_STEPS: int = 1000      # 回放预热步数：buffer 不足此值时跳过梯度更新
-    NOISE_DECAY: float = 0.995    # OU 噪声每 episode 衰减率
-    NOISE_MIN: float = 0.05       # 噪声下限（保持一定探索）
+    TAU: float = 0.005
+    BATCH_SIZE: int = 256
+    WARMUP_STEPS: int = 1000
+    NOISE_DECAY: float = 0.995
+    NOISE_MIN: float = 0.05
 
     def __init__(self, env, config: TrainConfig) -> None:
         self.env = env
@@ -238,8 +237,6 @@ class MADDPGAgent:
         self.act_dim = env.act_dim
         self.name = "maddpg"
 
-        # [Fix-P1] 位置维度：env.positions 列数（grid2d/warehouse/mujoco=2, uav3d=3）。
-        # 此前 evaluate() 硬编码 obs[:, :2]，UAV3D 的 z 轴被截断。
         if hasattr(env, "positions") and env.positions.shape[1] in (2, 3):
             self.pos_dim = env.positions.shape[1]
         else:
@@ -279,10 +276,9 @@ class MADDPGAgent:
 
         # Training hyperparameters
         self.gamma = config.discount_factor
-        # [Fix-P3] 默认值统一由类常量提供（保留实例属性便于外部访问）
         self.tau = self.TAU                 # Polyak averaging coefficient
         self.batch_size = self.BATCH_SIZE   # mini-batch size for updates
-        self.warmup_steps = self.WARMUP_STEPS  # 回放缓冲预热步数
+        self.warmup_steps = self.WARMUP_STEPS
         self.max_grad_norm = config.max_grad_norm
         self.noise_decay = self.NOISE_DECAY  # OU noise decay per episode
         self.noise_min = self.NOISE_MIN      # minimum noise scale
@@ -356,21 +352,19 @@ class MADDPGAgent:
 
         The critic loss is:
             L_critic = E[(Q(s, a) - y)^2]
-            where y = r + γ(1-d) Q_target(s', a'_target)
+            where y = r + gamma(1-d) Q_target(s', a'_target)
 
         The actor loss is:
-            L_actor = -E[Q(s, a_1, ..., π_i(o_i), ..., a_N)]
+            L_actor = -E[Q(s, a_1, ..., pi_i(o_i), ..., a_N)]
 
         Args:
             transitions: Dict of batched transition tensors
-                (keys: obs/actions/rewards/next_obs/dones，可含 constraint_cost 等)。
+                (keys: obs/actions/rewards/next_obs/dones, optionally
+                including constraint_cost).
 
         Returns:
             metrics: Dict with critic_loss, actor_loss, grad_norms.
         """
-        # [Fix-P1] 经验回放接入：将本迭代 rollout 的每条 transition 写入 buffer。
-        # 原实现从未调用 buffer.push/sample，update() 直接消费单条 rollout，
-        # 使 batch_size/warmup_steps 完全失效，失去 off-policy 性质。
         obs = transitions["obs"]
         actions = transitions["actions"]
         rewards = transitions["rewards"]
@@ -379,17 +373,13 @@ class MADDPGAgent:
         push_kwargs: Dict[str, torch.Tensor] = {}
         if "constraint_cost" in transitions:
             push_kwargs["constraint_cost"] = transitions["constraint_cost"]
-        # [Fix-P2] 若训练流程提供了 truncated 掩码，一并存入 buffer，
-        # 供 TD target 区分截断（truncated 按未终止处理）。
         if "truncated" in transitions:
             push_kwargs["truncated"] = transitions["truncated"]
         self.buffer.push(obs, actions, rewards, next_obs, dones, **push_kwargs)
 
-        # [Fix-P1] 预热：buffer 未积累足够数据（warmup_steps）前跳过梯度更新，
-        # 首次训练需先积累 warmup 数据
         if len(self.buffer) < self.warmup_steps:
             self.iteration += 1
-            self.decay_noise()  # [Fix-P2] 噪声衰减在 episode/iteration 边界调用
+            self.decay_noise()
             return {
                 "critic_loss": 0.0,
                 "actor_loss": 0.0,
@@ -400,8 +390,6 @@ class MADDPGAgent:
                 "buffer_size": len(self.buffer),
             }
 
-        # [Fix-P1] 从 buffer 随机采样 mini-batch 训练：
-        # 每 T 步的 rollout 对应 T//batch_size 次梯度更新（至少 1 次）
         n_updates = max(1, obs.shape[0] // self.batch_size)
         metrics: Dict[str, float] = {}
         for _ in range(n_updates):
@@ -410,17 +398,16 @@ class MADDPGAgent:
             metrics = self._gradient_update(batch)
 
         self.iteration += 1
-        # [Fix-P2] decay_noise 原无调用方：在 episode/iteration 边界调用
         self.decay_noise()
         metrics["noise_scale"] = self._noise_scale
         metrics["buffer_size"] = len(self.buffer)
         return metrics
 
     def _gradient_update(self, batch: Dict[str, torch.Tensor]) -> Dict[str, float]:
-        """对单个 mini-batch 执行一次 critic + actor 梯度更新。
+        """Perform one critic + actor gradient update on a mini-batch.
 
-        [Fix-P1] 从原 update() 抽取的梯度更新逻辑，由 update() 对
-        回放缓冲采样的 batch 调用，训练语义与原实现保持一致。
+        Extracted from the original update() and called per sampled
+        batch from the replay buffer; training semantics are unchanged.
 
         Args:
             batch: Dict of batched transition tensors (sampled from buffer).
@@ -453,9 +440,6 @@ class MADDPGAgent:
             )
             next_joint_obs = next_obs_agents.reshape(B, -1)
             q_target = self.target_critic(next_joint_obs, next_acts)
-            # [Fix-P2] 截断（truncated）时刻按未终止处理：
-            #   - dones 为全 agent 与门（仅全部到达目标才置 1），(1 - dones) 正确关闭 bootstrap；
-            #   - 若 transition 携带 truncated 掩码，truncated 步骤仍应 bootstrap（按未终止）。
             done_mask = (1 - dones)
             if "truncated" in batch:
                 truncated = batch["truncated"].reshape(-1, 1).float()
@@ -508,8 +492,6 @@ class MADDPGAgent:
             "q_value_mean": q_pred.mean().item(),
         }
 
-    # [Fix-P1] save/load：与 dcmarlcbf_agent.save/load 风格一致，
-    # 保存网络 + 优化器 state_dict，供 trainer checkpoint 使用
     def save(self, path: str) -> None:
         """Save MADDPG checkpoint with all networks and optimiser states."""
         torch.save({

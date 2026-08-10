@@ -1,4 +1,4 @@
-"""自适应 GNN 控制障碍函数"""
+"""Adaptive GNN-based control barrier function."""
 
 
 
@@ -45,8 +45,6 @@ class MultiHeadAttention(nn.Module):
         self.head_dim = edge_dim // n_heads
 
         # Edge MLP: Eq.(9) — maps raw [Δp ‖ Δv] to edge features
-        # [Fix-P0] 输入维度参数化：2D 环境 edge 特征为 4（Δp2‖Δv2），
-        # 3D 环境（uav3d）为 6（Δp3‖Δv3）；此前硬编码 4 导致 UAV3D 直接崩溃。
         self.edge_mlp = nn.Sequential(
             nn.Linear(edge_input_dim, edge_dim),
             nn.ReLU(inplace=True),
@@ -94,9 +92,6 @@ class MultiHeadAttention(nn.Module):
         # Expand q_i to match neighbours
         q_i_exp = q_i.unsqueeze(1).expand_as(k_j)                  # (B, M, n_h, d_h)
 
-        # [Fix-P1] 让 edge 特征真正参与注意力：MLP([q_i ‖ k_j ‖ e_ij])。
-        # 此前 e_ij 计算后被丢弃，edge 特征对输出无任何影响（传不传 pos 结果相同），
-        # 导致 _compute_edge_features 产出的 [Δp ‖ Δv] 从未生效。
         attn_input = torch.cat([q_i_exp, k_j, e_ij_h], dim=-1)     # (B, M, n_h, 3*d_h)
         attn_logits = self.attn_mlp(attn_input).squeeze(-1)        # (B, M, n_h)
 
@@ -125,13 +120,14 @@ class GNNMessageLayer(nn.Module):
     """Single message-passing layer with edge-conditioned attention.
 
     Implements:
-        Eq.(10): α_ij = softmax_j( MLP([q_i ‖ k_j ‖ e_ij]) )
-        Eq.(11): h_i' = LayerNorm(h_i + Σ_j α_ij · h_j)
+        Eq.(10): alpha_ij = softmax_j( MLP([q_i || k_j || e_ij]) )
+        Eq.(11): h_i' = LayerNorm(h_i + sum_j alpha_ij * h_j)
 
-    [Fix-P2] 消息 = 注意力加权 key（而非论文 Eq.10 的 φ 消息 MLP）。
-    message_mlp 当前未实现/未使用；如需严格符合 Eq.10（消息 = φ(h_i, h_j, e_ij)），
-    需重构 MultiHeadAttention.forward 额外返回 attn_weights 并对 φ 输出加权求和。
-    （当前按低风险方案：保留注意力加权 key，不重构。）
+    The message is the attention-weighted key (rather than the phi
+    message MLP of Eq.10). message_mlp is currently unused; a strict
+    Eq.10 implementation would require refactoring
+    MultiHeadAttention.forward to also return attn_weights and
+    weighted-sum the phi outputs.
 
     Args:
         edge_dim: Node/edge feature dimension.
@@ -211,7 +207,6 @@ class GNNCBF(nn.Module):
         self.edge_dim = edge_dim
         self.n_heads = n_heads
         self.n_layers = n_layers
-        # [Fix-P0] 位置维度 → edge 特征维度 2*pos_dim（2D=4, 3D=6）
         self.pos_dim = pos_dim
         self.edge_input_dim = 2 * pos_dim
 
@@ -271,21 +266,22 @@ class GNNCBF(nn.Module):
         vel_j: Optional[torch.Tensor] = None,
         neighbor_indices: Optional[torch.Tensor] = None,
     ) -> torch.Tensor:
-        """Forward pass: compute adaptive CBF correction Δh_i.
+        """Forward pass: compute adaptive CBF correction h_i.
 
         Args:
-            obs_i: (batch, obs_dim) – agent i's local observation.
-            obs_neighbors: (batch, max_neighbors, obs_dim) – neighbour obs.
-            neighbor_mask: (batch, max_neighbors) – True for valid neighbours.
-            pos_i: (batch, pos_dim) – agent i's position.
-            pos_j: (batch, max_neighbors, pos_dim) – neighbour positions.
-            vel_i: (batch, vel_dim) – agent i's velocity.
-            vel_j: (batch, max_neighbors, vel_dim) – neighbour velocities.
-            neighbor_indices: (batch, max_neighbors) – 邻居的节点索引（long，
-                无效邻居为 -1）。提供时启用真正的 L 层消息传递（见 Step 3）。
+            obs_i: (batch, obs_dim) - agent i's local observation.
+            obs_neighbors: (batch, max_neighbors, obs_dim) - neighbour obs.
+            neighbor_mask: (batch, max_neighbors) - True for valid neighbours.
+            pos_i: (batch, pos_dim) - agent i's position.
+            pos_j: (batch, max_neighbors, pos_dim) - neighbour positions.
+            vel_i: (batch, vel_dim) - agent i's velocity.
+            vel_j: (batch, max_neighbors, vel_dim) - neighbour velocities.
+            neighbor_indices: (batch, max_neighbors) - neighbour node
+                indices (long, -1 for invalid); enables true L-layer
+                message passing.
 
         Returns:
-            delta_h: (batch, 1) – CBF correction term Δh_i (Eq.12).
+            delta_h: (batch, 1) - CBF correction term (Eq.12).
         """
         # Step 1: Compute edge features e_ij = [Δp_ij ‖ Δv_ij] (Eq.9)
         edge_features = self._compute_edge_features(
@@ -299,21 +295,13 @@ class GNNCBF(nn.Module):
         h_j = h_j.reshape(B, M, self.edge_dim)                      # (B, M, edge_dim)
 
         # Step 3: L layers of message passing (Eq.10–11)
-        # [Fix-P2] 修复"多层 GNN = 1-hop"：此前 h_j 恒为初始嵌入，L 层循环只
-        # 更新中心节点 h_i，任何 L>1 都退化为单层 GAT。
-        # 现在当提供 neighbor_indices（邻居的节点索引）时，每层更新后把 h_i
-        # 回写 h_all 并重取 h_j = h_all[neighbor_indices]，使第 l+1 层使用第 l
-        # 层更新后的邻居特征，实现真正的 L 层消息传递（Eq.10–11 逐层迭代）。
-        # 未提供 neighbor_indices（如 mini-batch 训练路径缺少行→节点索引映射）
-        # 时保持 1-hop 近似：h_j 固定为初始嵌入，梯度仍经邻居特征传播。
         if neighbor_indices is not None:
-            # 无效邻居(-1)由 neighbor_mask 屏蔽；clamp 防止越界索引
             idx = neighbor_indices.clamp(min=0)
             h_all = h_i
             for layer in self.gnn_layers:
                 h_i = layer(h_i, h_j, edge_features, neighbor_mask)
                 h_all = h_i
-                h_j = h_all[idx]   # 用更新后的节点特征重取邻居特征 (B, M, D)
+                h_j = h_all[idx]
         else:
             for layer in self.gnn_layers:
                 h_i = layer(h_i, h_j, edge_features, neighbor_mask)
@@ -380,26 +368,27 @@ class GNNCBF(nn.Module):
         vel_j: Optional[torch.Tensor] = None,
         neighbor_indices: Optional[torch.Tensor] = None,
     ) -> torch.Tensor:
-        """Compute full adaptive CBF value: h_θ = h_base + Δh_i.
+        """Compute full adaptive CBF value: h_theta = h_base + delta_h_i.
 
         Implements Eq.(13):
-            h_θ(s_i, N_i) = h_base(s_i, s_j) + φ_θ(GNN(o_i, {o_j}))
+            h_theta(s_i, N_i) = h_base(s_i, s_j) + phi_theta(GNN(o_i, {o_j}))
 
         Args:
-            obs_i: (batch, obs_dim) – agent i's local observation.
-            obs_neighbors: (batch, max_neighbors, obs_dim) – neighbour obs.
-            h_base: (batch, 1) – base CBF values min_j ‖p_i - p_j‖ - d_safe
+            obs_i: (batch, obs_dim) - agent i's local observation.
+            obs_neighbors: (batch, max_neighbors, obs_dim) - neighbour obs.
+            h_base: (batch, 1) - base CBF values min_j ||p_i - p_j|| - d_safe
                 (linear min-distance barrier).
             neighbor_mask: Optional neighbour mask.
-            pos_i: (batch, pos_dim) – agent i's position.
-            pos_j: (batch, max_neighbors, pos_dim) – neighbour positions.
-            vel_i: (batch, vel_dim) – agent i's velocity.
-            vel_j: (batch, max_neighbors, vel_dim) – neighbour velocities.
-            neighbor_indices: (batch, max_neighbors) – 邻居节点索引，提供时启用
-                真正的 L 层消息传递（与 forward 一致）。
+            pos_i: (batch, pos_dim) - agent i's position.
+            pos_j: (batch, max_neighbors, pos_dim) - neighbour positions.
+            vel_i: (batch, vel_dim) - agent i's velocity.
+            vel_j: (batch, max_neighbors, vel_dim) - neighbour velocities.
+            neighbor_indices: (batch, max_neighbors) - neighbour node
+                indices, enabling true L-layer message passing (same as
+                forward).
 
         Returns:
-            h_theta: (batch, 1) – adaptive CBF values.
+            h_theta: (batch, 1) - adaptive CBF values.
         """
         delta_h = self.forward(
             obs_i, obs_neighbors, neighbor_mask,
@@ -420,23 +409,24 @@ class GNNCBF(nn.Module):
     ) -> Dict[int, torch.Tensor]:
         """Extract GNN attention weights for visualisation.
 
-        Runs a forward pass and captures the attention coefficients α_ij
-        at each GNN layer. Useful for interpreting which agents the
-        network attends to (Section 5.2, attention visualisation).
+        Runs a forward pass and captures the attention coefficients
+        alpha_ij at each GNN layer. Useful for interpreting which
+        agents the network attends to (attention visualisation).
 
         Args:
-            obs_i: (batch, obs_dim) – agent i's local observation.
-            obs_neighbors: (batch, max_neighbors, obs_dim) – neighbour obs.
+            obs_i: (batch, obs_dim) - agent i's local observation.
+            obs_neighbors: (batch, max_neighbors, obs_dim) - neighbour obs.
             neighbor_mask: Optional neighbour mask.
-            pos_i: (batch, pos_dim) – agent i's position.
-            pos_j: (batch, max_neighbors, pos_dim) – neighbour positions.
-            vel_i: (batch, vel_dim) – agent i's velocity.
-            vel_j: (batch, max_neighbors, vel_dim) – neighbour velocities.
-            neighbor_indices: (batch, max_neighbors) – 邻居节点索引，提供时每层
-                更新后回写 h_all 并重取 h_j，与 forward 的 L 层语义一致。
+            pos_i: (batch, pos_dim) - agent i's position.
+            pos_j: (batch, max_neighbors, pos_dim) - neighbour positions.
+            vel_i: (batch, vel_dim) - agent i's velocity.
+            vel_j: (batch, max_neighbors, vel_dim) - neighbour velocities.
+            neighbor_indices: (batch, max_neighbors) - neighbour node
+                indices; when provided, h_all is updated per layer
+                consistently with the L-layer forward semantics.
 
         Returns:
-            Dict mapping layer_idx → attention_weights tensor of shape
+            Dict mapping layer_idx to attention_weights tensor of shape
             (batch, max_neighbors, n_heads).
         """
         attention_weights = {}
@@ -452,8 +442,6 @@ class GNNCBF(nn.Module):
         h_j = self.input_embed(obs_neighbors.reshape(-1, self.obs_dim))
         h_j = h_j.reshape(B, M, self.edge_dim)
 
-        # [Fix-P2] 与 forward 一致：提供 neighbor_indices 时每层回写 h_all 并重取
-        # h_j，实现真正的 L 层消息传递；否则 h_j 保持初始嵌入（1-hop 近似）。
         if neighbor_indices is not None:
             idx = neighbor_indices.clamp(min=0)
         else:
@@ -461,8 +449,6 @@ class GNNCBF(nn.Module):
         h_all = h_i
 
         # Forward through each layer, capturing attention
-        # NOTE: 手动复制 attention 计算逻辑以提取权重，而非直接调用 layer()，
-        # 因为 layer() 内部会执行完整的消息传递和更新，无法单独返回 attention weights。
         for layer_idx, layer in enumerate(self.gnn_layers):
             attn = layer.attention
             n_h = attn.n_heads
@@ -473,7 +459,6 @@ class GNNCBF(nn.Module):
             k_j = h_j.view(B, M, n_h, d_h)                           # (B, M, n_h, d_h)
             q_i_exp = q_i.unsqueeze(1).expand_as(k_j)
 
-            # [Fix-P2] 与 MultiHeadAttention.forward 保持一致：edge 特征参与注意力 logits
             e_ij = attn.edge_mlp(edge_features)                    # (B, M, edge_dim)
             e_ij_h = e_ij.view(B, M, n_h, d_h)                     # (B, M, n_h, d_h)
 
@@ -489,7 +474,6 @@ class GNNCBF(nn.Module):
             attn_w = attn_w.nan_to_num(0.0)
             attention_weights[layer_idx] = attn_w.detach()
 
-            # 更新中心节点；有索引时把更新后的特征回写为下一层邻居特征
             h_i = layer(h_i, h_j, edge_features, neighbor_mask)
             h_all = h_i
             if idx is not None:

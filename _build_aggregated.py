@@ -1,4 +1,4 @@
-"""聚合各 seed 评估日志生成 aggregated.json"""
+"""Aggregate per-seed eval logs into aggregated.json."""
 
 
 
@@ -24,7 +24,7 @@ def load_best_row(env, method, seed):
 def build_aggregated(env, method):
     seeds = []
     per_seed = {k: [] for k in EVAL_KEYS}
-    for s in range(6):  # 最多检查 6 个种子槽位
+    for s in range(6):
         r = load_best_row(env, method, s)
         if r is None:
             continue
@@ -40,7 +40,6 @@ def build_aggregated(env, method):
             var = sum((v - mean) ** 2 for v in vals) / len(vals)
             main[k] = {"mean": mean, "std": math.sqrt(var), "values": vals}
         else:
-            # best 行中缺失的字段（如基线的 margin/dual）以 0.0 填充，保持结构完整
             main[k] = {"mean": 0.0, "std": 0.0,
                        "values": [0.0] * len(seeds) if seeds else []}
     return {"env": env, "method": method, "n_seeds": len(seeds),
@@ -66,7 +65,6 @@ def main():
                 if not mismatch:
                     print(f"  [ok] {env}/{m} (n={old.get('n_seeds')})")
                 else:
-                    # 以 best 行口径为准，重写
                     json.dump(rebuilt, open(p, "w", encoding="utf-8"), indent=2, ensure_ascii=False)
                     print(f"  [REWRITTEN] {env}/{m} -> n={rebuilt['n_seeds']}")
             else:

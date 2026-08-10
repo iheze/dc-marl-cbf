@@ -1,4 +1,4 @@
-"""MAPPO 演员-评论家网络"""
+"""MAPPO actor-critic networks."""
 
 
 
@@ -152,16 +152,13 @@ class MAPPOActor(nn.Module):
         Args:
             obs: (batch, obs_dim) agent local observations.
             neighbors: (batch, max_neighbors, obs_dim) optional neighbor obs.
-            update_stats: If True, update obs_norm running statistics with obs
-                (仅数据收集阶段应为 True，见 forward 说明).
+            update_stats: If True, update obs_norm running statistics
+                with obs (should be True only during data collection).
 
         Returns:
             features: (batch, trunk_out_dim) extracted feature vector.
         """
         # Optional observation normalisation
-        # [Fix-P2] 统计更新仅限数据收集阶段（update_stats=True）：PPO 多 epoch
-        # 更新期同一批 obs 会被反复前向，若每次前向都更新统计量，归一化口径会在
-        # epoch 之间漂移。get_action（收集）传 True，get_log_prob/evaluate（更新）传 False。
         if self.obs_norm is not None and self.training and update_stats:
             obs_np = obs.detach().cpu().numpy()
             self.obs_norm.update(obs_np)
@@ -216,10 +213,11 @@ class MAPPOActor(nn.Module):
         Args:
             obs: (batch, obs_dim) agent local observations.
             neighbors: (batch, max_neighbors, obs_dim) optional neighbor obs.
-            update_stats: [Fix-P2] 是否用本批 obs 更新 obs_norm 统计量。
-                数据收集（get_action）为 True；PPO 多 epoch 更新期（get_log_prob/
-                evaluate）应传 False，避免同一批 obs 反复更新统计导致归一化口径漂移。
-                默认 True 保持直接调用 forward 的既有行为。
+            update_stats: Whether to update obs_norm statistics with this
+                batch. True during data collection (get_action); False
+                during PPO multi-epoch updates (get_log_prob/evaluate)
+                to avoid normalisation drift. Defaults to True for direct
+                forward calls.
 
         Returns:
             mean: (batch, act_dim) mean of the Gaussian before tanh.
@@ -254,7 +252,6 @@ class MAPPOActor(nn.Module):
             log_prob: (batch,) log probability with tanh correction.
             entropy: (batch,) entropy of the Gaussian (before tanh).
         """
-        # [Fix-P2] 数据收集阶段更新 obs_norm 统计量（与更新期 get_log_prob 区分）
         mean, log_std = self.forward(obs, neighbors, update_stats=True)
         std = log_std.exp()
 
@@ -262,9 +259,6 @@ class MAPPOActor(nn.Module):
             # For evaluation: use mean directly
             u = mean
             action = torch.tanh(u) * self.action_scale
-            # [Fix-P3] 语义说明：deterministic 模式取高斯均值作为动作，此时 log_prob
-            # 是“最可能动作”处的密度值（mode 密度），并非随机采样的真实概率分布；
-            # 仅供评估/对比参考，不应作为 PPO 的 old_log_prob 使用。
             log_prob_gaussian = Normal(mean, std).log_prob(u).sum(dim=-1)
             # Tanh correction
             log_prob = log_prob_gaussian - self._tanh_log_prob_correction(u)
@@ -306,7 +300,6 @@ class MAPPOActor(nn.Module):
             log_prob: (batch,) log probabilities with tanh correction.
             entropy: (batch,) entropy of the Gaussian distribution.
         """
-        # [Fix-P2] 更新期不更新 obs_norm 统计量（与 get_action 的数据收集阶段区分）
         mean, log_std = self.forward(obs, neighbors, update_stats=False)
         std = log_std.exp()
 
@@ -494,10 +487,6 @@ class MAPPOCritic(nn.Module):
         # Value head
         value = self.value_head(x)  # (batch, 1)
 
-        # [Fix-P1] value 归一化：训练模式下对 value_head 输出做 normalize，使价值
-        # 损失与归一化回报（由 update_value_norm 维护的统计量）在同一尺度；
-        # get_value() 再对归一化值 denormalize 还原原始尺度。
-        # 统计量未更新（count 保持初始值 1e-8）时 normalize 近似恒等，与修复前一致。
         if self.training and self.value_norm is not None and self.value_norm.count > 1.0:
             value = self.value_norm.normalize(value)
 
@@ -526,10 +515,6 @@ class MAPPOCritic(nn.Module):
         """
         with torch.no_grad():
             value = self.forward(state, joint_actions)
-            # [Fix-P1] forward() 已输出归一化价值（训练模式且统计量可用时），
-            # 此处 denormalize 还原原始价值尺度，供 GAE/回报计算使用。
-            # 修复前：forward() 从不归一化，此处却对“未归一化”输出做
-            # denormalize，只要统计量偏离初始值（mean=0,var=1）价值估计就错误。
             if self.value_norm is not None:
                 value = self.value_norm.denormalize(value)
         return value

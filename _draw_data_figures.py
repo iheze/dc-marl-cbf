@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""基于真实数据绘制轨迹、安全边界与注意力图"""
+"""Plot trajectories, safety boundary and attention figures from real data."""
 
 
 

@@ -1,4 +1,4 @@
-"""导出各 seed 最佳检查点评估指标"""
+"""Export per-seed best-checkpoint evaluation metrics."""
 
 
 

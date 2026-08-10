@@ -1,4 +1,4 @@
-"""多无人机 3D 协同导航环境"""
+"""Multi-UAV 3D cooperative navigation environment."""
 
 
 
@@ -68,11 +68,10 @@ class QuadrotorDynamics:
         self.ground_effect_height = ground_effect_height
         self.max_accel = max_accel
 
-        # [Fix-P2] 电机一阶惯性滤波的状态（(n,3) 滤波后推力），reset 时重置
         self._thrust_state: Optional[np.ndarray] = None
 
     def reset_motor_state(self) -> None:
-        """[Fix-P2] 重置电机一阶惯性滤波状态（每次 reset 时调用）。"""
+        """Reset the motor first-order inertia filter state (called on every reset)."""
         self._thrust_state = None
 
     def compute_acceleration(
@@ -87,32 +86,28 @@ class QuadrotorDynamics:
 
         Net acceleration:
             a = (u_filtered - c_d * v * |v|) / m
-                + g * e_z  ([Fix-P1] 真实重力加速度，方向向下)
+                + g * e_z  (true gravity acceleration, pointing down)
                 + F_ground(z)
                 + F_wind
 
-        注：推力命令 u 为原始加速度指令（不含重力补偿），重力项真实作用于
-        垂直动力学；悬停需推力 ≥ mg。
+        The thrust command u is the raw acceleration command (no gravity
+        compensation); hovering requires thrust >= mg.
 
         where u_filtered is the motor-delayed thrust command.
 
         Args:
-            velocities: ``(n, 3)`` current velocities.
-            thrust_cmd: ``(n, 3)`` commanded accelerations.
-            heights: ``(n,)`` current z-heights.
+            velocities: (n, 3) current velocities.
+            thrust_cmd: (n, 3) commanded accelerations.
+            heights: (n,) current z-heights.
             rng: Random generator for wind noise.
             dt: Time step (s).
 
         Returns:
-            accelerations: ``(n, 3)`` net accelerations.
+            accelerations: (n, 3) net accelerations.
         """
         n = velocities.shape[0]
         thrust_cmd = np.clip(thrust_cmd, -self.max_accel, self.max_accel)
 
-        # [Fix-P2] 真正的一阶惯性滤波（电机响应）：u += (cmd - u) * (1 - exp(-dt/tau))
-        # 原实现 alpha = min(1, dt/tau) 只是对指令的比例缩放而非滤波，且默认
-        # dt=0.2、tau=0.05 时 alpha 恒为 1，电机延迟完全失效。
-        # 这里保存跨步的滤波状态 _thrust_state，保证指数衰减的惯性响应真实生效。
         if self._thrust_state is None or self._thrust_state.shape[0] != n:
             self._thrust_state = np.zeros((n, 3), dtype=np.float64)
         alpha = 1.0 - np.exp(-dt / max(self.motor_tau, 1e-6))
@@ -180,9 +175,6 @@ class CommunicationModel:
         self.comm_range = comm_range
         self.delay_steps = max(0, delay_steps)
         self.drop_rate = np.clip(drop_rate, 0.0, 1.0)
-        # [Fix-P1] 消息缓冲：预留给 delay 模拟；当前实现仅使用
-        # can_communicate 的距离 + 丢包掩码（见 MultiUAV3DEnv._get_obs），
-        # delay_steps 暂未模拟消息延迟（保留接口）。
         self._buffer: List[Dict[str, Any]] = []
 
     def can_communicate(
@@ -312,14 +304,14 @@ class MultiUAV3DEnv(BaseSafeEnv):
 
         # Override reward weights for 3D workspace scale
         self._reward_weights.update({
-            "goal": 100.0,           # 到达目标奖励（足够大以驱动学习）
-            "completion_bonus": 200.0,  # 完成 bonus
-            "progress": 30.0,        # 进度奖励系数
-            "dense_dist": 10.0,      # 密集距离奖励系数（3D空间需要更大）
-            "close_bonus": 20.0,     # 目标附近中间奖励
-            "close_threshold": 8.0,  # 目标附近距离阈值（3D空间更大）
-            "collision": -20.0,      # 碰撞惩罚
-            "smooth": -0.005,        # 动作平滑惩罚
+            "goal": 100.0,
+            "completion_bonus": 200.0,
+            "progress": 30.0,
+            "dense_dist": 10.0,
+            "close_bonus": 20.0,
+            "close_threshold": 8.0,
+            "collision": -20.0,
+            "smooth": -0.005,
         })
 
         if reward_weights is not None:
@@ -382,7 +374,6 @@ class MultiUAV3DEnv(BaseSafeEnv):
         self.step_count = 0
         self.reached_goal[:] = False
         self._prev_actions[:] = 0.0
-        # [Fix-P2] 重置电机一阶惯性滤波状态，避免跨 episode 残留推力
         if self.quadrotor is not None:
             self.quadrotor.reset_motor_state()
 
@@ -419,11 +410,7 @@ class MultiUAV3DEnv(BaseSafeEnv):
 
         # --- Agents ---
         self.positions = self._place_agents(margin=margin)
-        # [Fix-P1] goals 以 positions 为约束做拒绝采样：
-        # 原实现 positions 与 goals 独立抽样（仅保证 min_sep=1.5），而
-        # goal_threshold=3.0 > min_sep，导致初始状态即可能被判定"到达"。
-        # 现在保证 dist(goal, pos) > goal_threshold + 额外余量。
-        goal_margin = 1.0  # 额外余量，确保初始状态不会直接判定到达
+        goal_margin = 1.0
         self.goals = self._place_agents(
             margin=margin,
             min_dist_to=self.positions,
@@ -488,12 +475,6 @@ class MultiUAV3DEnv(BaseSafeEnv):
                 self._rng, self.dt,
             )
             self.velocities += accel * self.dt
-            # [Fix-P1] 删除原"重力补偿"行（velocities[:,2] += g*dt）：
-            # compute_acceleration 中的 gravity_vec[:,2] = -g 已是真实的重力加速度
-            # （a_z = u_z - g + drag + ground + wind），此处再加 +g*dt 会与重力
-            # 完全抵消（z 方向净增量为 0），使重力实际不存在。
-            # 现在重力真正作用于垂直动力学：悬停需要推力 ≥ mg（max_accel 需相应加大）。
-            # 注意：推力命令 u 为原始加速度指令，不包含重力补偿。
             # Clip speed
             speed = np.linalg.norm(self.velocities, axis=1, keepdims=True)
             speed = np.where(speed < 1e-8, 1.0, speed)
@@ -556,8 +537,7 @@ class MultiUAV3DEnv(BaseSafeEnv):
         self.reached_goal |= just_reached
 
         # --- Multi-component reward ---
-        # [Fix] 调用基类通用奖励计算框架，消除重复代码
-        max_dist = np.sqrt(np.sum(self.workspace**2))  # 3D工作空间对角线最大距离
+        max_dist = np.sqrt(np.sum(self.workspace**2))
         rewards = self._compute_shaped_reward(
             goals=self.goals,
             prev_dist=prev_dist,
@@ -567,13 +547,10 @@ class MultiUAV3DEnv(BaseSafeEnv):
             max_dist=max_dist,
             prev_actions=self._prev_actions,
         )
-        # --- UAV3D 环境特定奖励项 ---
-        # Altitude guidance: 向目标高度引导（而非固定高度）
         goal_altitude = self.goals[:, 2]
         alt_error = np.abs(self.positions[:, 2] - goal_altitude)
-        alt_reward = -alt_error * 0.5  # 引导向目标 z 坐标
+        alt_reward = -alt_error * 0.5
         rewards += alt_reward
-        # Energy penalty（适度惩罚，不影响导航主信号）
         energy = -0.002 * np.sum(actions ** 2, axis=1)
         rewards += energy
 
@@ -743,9 +720,6 @@ class MultiUAV3DEnv(BaseSafeEnv):
             radius=self.comm_radius,
             max_neighbors=self.max_neighbors,
         )
-        # [Fix-P1] 实际使用 CommunicationModel：用 can_communicate 掩码过滤邻居，
-        # 实现论文声称的通信限制（距离受限 + 丢包）。
-        # 仅当通信模型判定可达（dist < comm_range 且未丢包）时，邻居信息才进入观测。
         comm_mask = self.comm_model.can_communicate(self.positions, self._rng)
 
         obs = np.zeros((n, self.obs_dim), dtype=np.float64)
@@ -780,12 +754,13 @@ class MultiUAV3DEnv(BaseSafeEnv):
             margin: Minimum distance from workspace boundaries.
             min_sep: Minimum pairwise separation.
             max_attempts: Max rejection-sampling iterations per agent.
-            min_dist_to: [Fix-P1] 需避开的点集（如已放置的 agents 位置），
-                用于目标点（goals）的放置约束。
-            min_dist_val: [Fix-P1] 与 ``min_dist_to`` 中每个点须保持的最小距离。
+            min_dist_to: Points to avoid (e.g. already placed agents);
+                used when placing goals.
+            min_dist_val: Minimum distance to keep from each point in
+                min_dist_to.
 
         Returns:
-            positions: ``(n_agents, 3)`` array.
+            positions: (n_agents, 3) array.
         """
         Lx, Ly, Lz = self.workspace
         positions = np.zeros((self.n_agents, 3), dtype=np.float64)
@@ -802,7 +777,6 @@ class MultiUAV3DEnv(BaseSafeEnv):
                     dists = np.linalg.norm(positions[:i] - candidate, axis=1)
                     if np.any(dists < min_sep):
                         continue
-                # [Fix-P1] 拒绝采样：候选点须远离指定点集（如初始 positions）
                 if min_dist_to is not None and len(min_dist_to) > 0:
                     avoid_dists = np.linalg.norm(min_dist_to - candidate, axis=1)
                     if np.any(avoid_dists < min_dist_val):
@@ -818,7 +792,6 @@ class MultiUAV3DEnv(BaseSafeEnv):
                 placed = True
                 break
             if not placed:
-                # 兜底：随机放置；若带避让约束则重试数次尽量满足
                 for _ in range(50):
                     candidate = np.array([
                         self._rng.uniform(margin, Lx - margin),

@@ -1,4 +1,4 @@
-"""DC-MARL-CBF 智能体（GNN-CBF + MAPPO + 对偶分解）"""
+"""DC-MARL-CBF agent (GNN-CBF + MAPPO + dual decomposition)."""
 
 
 
@@ -53,17 +53,10 @@ class DCMARLCBFAgent:
         self.act_dim = env.act_dim
         self.state_dim = env.state_dim
 
-        # [Fix-P0] 位置维度：从 env.positions 列数获取（grid2d/warehouse/mujoco=2,
-        # uav3d=3）。此前全文件硬编码 obs[:, :2]，UAV3D 的 z 轴完全不参与
-        # h_base / Lie 导数 / edge 特征，安全过滤器在 z 轴失效。
         if hasattr(env, "positions") and env.positions.shape[1] in (2, 3):
             self.pos_dim = env.positions.shape[1]
         else:
             self.pos_dim = 2 if env.obs_dim < 8 else 3
-        # [Fix-P0] 仅 grid2d/uav3d/warehouse 的 obs 前缀为 [pos, vel, goal/target]，
-        # 可安全切片速度（Eq.9 的 Δv）；mujoco_safe 的 obs 前缀为 [pos, heading, height]。
-        # [Fix-P2] 补充 "warehouse"：WarehouseEnv obs 布局 [pos(2), vel(2), target(2)]
-        # 与 grid2d 相同，此前漏加导致 warehouse 下 edge 特征 Δv 恒为零。
         _env_name = type(env).__name__.lower()
         self._use_vel_obs = any(k in _env_name for k in ("grid2d", "uav3d", "warehouse"))
 
@@ -76,13 +69,11 @@ class DCMARLCBFAgent:
             pos_dim=self.pos_dim,
         ).to(self.device)
 
-        # [Fix-F3] 禁用 Actor 内部归一化，因为 Agent 已有 obs_normalizer（第150行），
-        # 避免双重归一化导致观测值被错误缩放
         self.actor = MAPPOActor(
             obs_dim=self.obs_dim,
             act_dim=self.act_dim,
             hidden_dim=config.gnn_hidden_dim,
-            use_obs_norm=False,  # Agent 层已做 obs_norm，Actor 内部不再重复
+            use_obs_norm=False,
         ).to(self.device)
 
         # Reward critic V(s) and cost critic V_c(s)
@@ -113,8 +104,6 @@ class DCMARLCBFAgent:
         self.dual_dim = config.dual_dim
 
         # --- Optimisers ---
-        # [Fix-P2] 移除死优化器 gnn_cbf_optimizer / actor_optimizer（创建后从未被 step 使用，
-        # 实际优化由下方 joint_optimizer（actor + gnn_cbf 联合参数）完成）。
         self.critic_optimizer = optim.Adam(
             self.critic.parameters(), lr=config.value_lr
         )
@@ -141,14 +130,12 @@ class DCMARLCBFAgent:
         self.clip_eps = config.trust_region_radius
         self.cbf_loss_weight = config.cbf_loss_weight
         self.safety_distance = config.safety_distance
-        # [消融] CBF 开关：False 时 select_action 跳过 GNN-CBF + CBF-QP，纯 MAPPO 动作
         self.cbf_enabled = bool(getattr(config, 'cbf_enabled', True))
         self.entropy_coef = config.entropy_coef
         self.value_loss_coef = config.value_loss_coef
         self.max_grad_norm = config.max_grad_norm
         self.ppo_epochs = config.ppo_epochs
         self.mini_batch_size = config.mini_batch_size
-        # [Fix] NaN 防御统计：update 中因 loss 非有限被跳过的 mini-batch 数
         self._nan_updates_skipped = 0
 
         # Observation / value normalisers
@@ -203,8 +190,6 @@ class DCMARLCBFAgent:
             # 1. Actor forward → nominal action with tanh squashing
             mean, log_std = self.actor(obs_norm_t)
             if not (torch.isfinite(mean).all() and torch.isfinite(log_std).all()):
-                # [Fix] NaN 防御：网络权重被 NaN 污染时回退零均值/单位方差，
-                # 避免 Normal 分布构造崩溃（见 mujoco_safe ~1750 iter 崩溃）。
                 mean = torch.zeros_like(mean)
                 log_std = torch.zeros_like(log_std)
             std = log_std.exp()
@@ -231,10 +216,8 @@ class DCMARLCBFAgent:
 
             obs_neigh_t = torch.FloatTensor(obs_neighbors).to(self.device)
             mask_t = torch.BoolTensor(mask > 0.5).to(self.device)
-            # [Fix-P1] 邻居的节点索引（无效邻居 -1）：启用真正的 L 层消息传递
             neigh_idx_t = torch.LongTensor(neighbors).to(self.device)
 
-            # [消融] CBF disabled：跳过 GNN-CBF / Lie 导数 / CBF-QP，直接执行 actor 动作
             if not self.cbf_enabled:
                 act_lo = np.asarray(self.env.action_space.low, dtype=np.float64)
                 act_hi = np.asarray(self.env.action_space.high, dtype=np.float64)
@@ -259,9 +242,6 @@ class DCMARLCBFAgent:
                 return actions, info
 
             # 3. GNN-CBF: compute adaptive CBF correction Δh_i (Eq.12)
-            # [Fix-P0] 位置取 pos_dim 维（uav3d 含 z 轴）；[Fix-P0] 传入 vel_i/vel_j，
-            # 使 Eq.9 的 edge 特征 = [Δp_ij ‖ Δv_ij] 速度部分不再恒为零。
-            # [Fix-P1] 传入 neighbor_indices 启用真正的 L 层消息传递。
             vel_i_t = obs_t[:, self.pos_dim:2 * self.pos_dim] if self._use_vel_obs else None
             vel_j_t = obs_neigh_t[:, :, self.pos_dim:2 * self.pos_dim] if self._use_vel_obs else None
             delta_h = self.gnn_cbf(
@@ -273,7 +253,6 @@ class DCMARLCBFAgent:
             # delta_h: (n_agents, 1)
 
             # 4. Base CBF: h_base = min_j ||p_i - p_j|| - d_safe
-            #    （线性 min-距离障碍，见 method.tex eq:base_cbf）
             positions = obs[:, :self.pos_dim] if obs.shape[1] >= self.pos_dim \
                 else np.zeros((self.n_agents, self.pos_dim))
             h_base = self._compute_base_cbf(positions)  # (n_agents,)
@@ -293,38 +272,28 @@ class DCMARLCBFAgent:
             h_val_batch = h_theta.squeeze(-1).unsqueeze(0)  # (1, n_agents)
             dh_f_batch = dh_ds_f.unsqueeze(0)
             dh_g_batch = dh_ds_g.unsqueeze(0)
-            # [Fix-P0] 使用指数增强形式：危险区(h<0)给予2倍推力修正，避免clamp截断导致安全失效
-            # [Fix] 安全区 alpha_h 加上上限，防止 h 过大导致约束过松
-            h_cap = self.safety_distance * 5  # 限制最大有效 h
+            h_cap = self.safety_distance * 5
             alpha_h_batch = torch.where(
                 h_val_batch >= 0,
-                0.5 * torch.clamp(h_val_batch, max=h_cap),  # 安全区: 有上限
-                2.0 * h_val_batch,                           # 危险区: 不变
+                0.5 * torch.clamp(h_val_batch, max=h_cap),
+                2.0 * h_val_batch,
             )
 
             a_star, slack = self.cbf_qp.solve(
                 a_nom_batch, h_val_batch, dh_f_batch, dh_g_batch, alpha_h_batch
             )
 
-            # [Fix-P0] 渐进式混合：训练初期强制安全(α=1.0)，后期逐步放权到0.85，永远保留≥85%安全动作
             if deterministic:
                 alpha_mix = 1.0
             else:
-                # [Fix-P2] 退火步数提取为配置项 alpha_ramp_steps（默认 5000）
                 ramp = min(self.total_iterations / self.config.alpha_ramp_steps, 1.0)
-                alpha_mix = 1.0 - 0.10 * ramp  # [优化] 从1.0降到0.90（原0.85）：
-                # 训练前期强 CBF 约束下 actor 易学会"依赖修正"，后期干预减弱过
-                # 多会行为失控（实测 4750 iter 训练碰撞率突升 0.27）；保留 90%
-                # 安全动作，牺牲少量探索换取行为稳定与低碰撞率。
+                alpha_mix = 1.0 - 0.10 * ramp
             a_final = alpha_mix * a_star + (1.0 - alpha_mix) * a_nom_batch
             actions = a_final.squeeze(0).cpu().numpy()
-            # [Fix-P2] 动作裁剪改用环境动作边界，避免硬编码 [-1,1] 与
-            # UAV3D v_max=2.0 不匹配（原裁剪把 UAV 有效速度上限压到 1.0）
             act_lo = np.asarray(self.env.action_space.low, dtype=np.float64)
             act_hi = np.asarray(self.env.action_space.high, dtype=np.float64)
             actions = np.clip(actions, act_lo, act_hi)
             if not np.isfinite(actions).all():
-                # [Fix] NaN 防御：CBF-QP 数值异常时回退零动作，防止污染 env 状态
                 actions = np.zeros((self.n_agents, self.act_dim), dtype=np.float64)
 
             # Compute value estimate
@@ -333,9 +302,6 @@ class DCMARLCBFAgent:
             # Compute cost value estimate
             cost_value = self.cost_critic(state_t).squeeze().item()
 
-            # [Fix-F2] 对实际执行的动作 a_final 计算 log_prob
-            # 原代码对 a_nom 计算，但 PPO 更新时 new_log_prob 是对 a_final（存入 rollout 的动作）求值，
-            # 导致 old/new log_prob 不对应。a_final.squeeze(0) 维度为 (n_agents, act_dim)，匹配 obs_norm_t。
             log_prob_val, _ = self.actor.get_log_prob(obs_norm_t, a_final.squeeze(0))
             log_prob = log_prob_val.detach().cpu().numpy()
 
@@ -395,14 +361,9 @@ class DCMARLCBFAgent:
         n = obs.shape[0]
         obs_grad = torch.FloatTensor(obs).to(self.device)
         obs_grad.requires_grad_(True)
-        # [Fix-P1] 邻居观测也开启 autograd：原实现 obs_neigh 无梯度，
-        # ∂Δh/∂s_j（邻居状态梯度）缺失，Lie 导数只含自车项。
         obs_neigh_grad = obs_neigh_t.clone().requires_grad_(True)
 
         # Forward through GNN-CBF with gradient tracking
-        # [Fix-P0] pos 取 pos_dim 维（uav3d 含 z 轴）；[Fix-P0] 传入 vel 使 Δv 生效；
-        # [Fix-P1] 传入 neighbor_indices 启用真正的 L 层消息传递；
-        # [Fix-P1] pos_j 取自 obs_neigh_grad（保持 autograd 图，∂Δh/∂p_j 可回传）。
         vel_i = obs_grad[:, self.pos_dim:2 * self.pos_dim] if self._use_vel_obs else None
         vel_j = obs_neigh_grad[:, :, self.pos_dim:2 * self.pos_dim] if self._use_vel_obs else None
         neigh_idx_t = torch.LongTensor(neighbors).to(self.device)
@@ -421,7 +382,6 @@ class DCMARLCBFAgent:
         # Sum over agents to get scalar for grad
         h_total = delta_h.sum()
 
-        # ∂(Σ delta_h_i)/∂s via autograd（自车 + 邻居）
         grad_delta_h, grad_neigh = torch.autograd.grad(
             h_total, [obs_grad, obs_neigh_grad],
             create_graph=False,
@@ -433,7 +393,6 @@ class DCMARLCBFAgent:
         if grad_neigh is None:
             grad_neigh = torch.zeros_like(obs_neigh_grad)
 
-        # [Fix-P1] Base CBF梯度改为线性距离的单位方向向量梯度
         # h_base_i = min_j ||p_i - p_j|| - d_safe
         # ∂h_base_i/∂p_i = (p_i - p_j*) / ||p_i - p_j*|| (unit direction)
         grad_h_base = np.zeros_like(obs)
@@ -466,14 +425,12 @@ class DCMARLCBFAgent:
             # Approximate: drift is the velocity component in obs
             # For position-velocity obs: [px, py, vx, vy, ...]
             # f(s)[0:2] = v, f(s)[2:4] = 0 (no acceleration drift)
-            # [Fix-P0] 速度块用 pos_dim 偏移（uav3d 速度在 [3:6]，此前取 [2:4] 是错列）
             if self._use_vel_obs and self.obs_dim >= 2 * self.pos_dim:
                 f_s[:, :self.pos_dim] = obs[:, self.pos_dim:2 * self.pos_dim]
             elif self.obs_dim >= 4:
                 f_s[:, :2] = obs[:, 2:4]
 
             # g(s): action directly affects velocity (standard for 2nd-order systems)
-            # [Fix-P0] 速度块偏移用 pos_dim（uav3d: g_s[:, 3:6, :] = I）
             for i in range(n):
                 if self._use_vel_obs:
                     act_dim = min(self.act_dim, self.pos_dim)
@@ -491,9 +448,6 @@ class DCMARLCBFAgent:
         # Lf_h = ∂h/∂s · f(s): (n_agents, obs_dim) · (n_agents, obs_dim) → (n_agents,)
         dh_ds_f = (grad_h_total * f_t).sum(dim=-1)  # (n_agents,)
 
-        # [Fix-P1] 邻居漂移对 Lf_h 的贡献：h 显式依赖邻居状态 s_j，
-        # Lf_h = Σ_i ∂h/∂s_i·f(s_i) + Σ_j ∂h/∂s_j·f(s_j)。
-        # grad_neigh: (n, M, obs_dim)；f_s_neigh: (n, M, obs_dim) = f_s[neighbors]
         f_s_neigh = np.zeros((n, obs_neigh_grad.shape[1], self.obs_dim), dtype=np.float32)
         for i in range(n):
             for k, j in enumerate(neighbors[i]):
@@ -631,7 +585,6 @@ class DCMARLCBFAgent:
         mb_data = {
             "obs": batch["obs"].reshape(T, -1),
             "actions": batch["actions"].reshape(T, -1),
-            # [Fix-P0] log_probs现在存储为(T, n_agents)，需要reshape后取均值以匹配per-step advantages
             "old_log_probs": batch["log_probs"].reshape(T, self.n_agents).mean(dim=1) if batch["log_probs"].numel() == T * self.n_agents else batch["log_probs"].reshape(T),
             "advantages": advantages_norm.reshape(T),
             "returns": returns.reshape(T),
@@ -660,7 +613,6 @@ class DCMARLCBFAgent:
             n_epochs=self.ppo_epochs,
         )
 
-        # [Fix-P2] 观测归一化器移到PPO循环外，用全部数据更新一次，循环内冻结
         all_obs = mb_data["obs"].reshape(-1, self.obs_dim).detach().cpu().numpy()
         self.obs_normalizer.update(all_obs)
 
@@ -721,16 +673,14 @@ class DCMARLCBFAgent:
             policy_loss = -torch.min(surr1, surr2).mean()
 
             # --- Entropy bonus (encourage exploration) ---
-            # [Fix] Entropy 下限保护：当 entropy 过低时自动增大 entropy bonus
             entropy_val = entropy.mean()
-            entropy_floor = 1.2  # 低于此值时触发保护
+            entropy_floor = 1.2
             effective_entropy_coef = self.entropy_coef
             if entropy_val.item() < entropy_floor:
-                effective_entropy_coef = self.entropy_coef * 2.5  # 翻倍增强
+                effective_entropy_coef = self.entropy_coef * 2.5
             entropy_loss = -effective_entropy_coef * entropy_val
 
             # --- Dual penalty: λ̄ · Â^c (Eq.19) ---
-            # 使用per-agent对偶变量的均值作为标量权重，乘以per-step约束优势
             dual_penalty = (self.dual_variables.mean() * mb_cost_adv).mean()
 
             total_policy_loss_mb = policy_loss + entropy_loss + dual_penalty
@@ -774,18 +724,12 @@ class DCMARLCBFAgent:
             self.critic_optimizer.zero_grad()
             self.cost_critic_optimizer.zero_grad()
 
-            # [Fix] NaN 防御：loss 非有限（如 ratio 溢出、CBF autograd 数值爆炸）时
-            # 跳过该 mini-batch，避免 NaN 梯度污染网络权重（clip_grad 无法修复 NaN）。
-            # mujoco_safe 训练到 ~1750 iter 曾因 NaN 权重导致 collect_rollout 崩溃。
             if not torch.isfinite(total_loss):
                 self._nan_updates_skipped += 1
                 continue
 
             total_loss.backward()
 
-            # [Fix] 梯度 NaN 防御：clip_grad_norm_ 在任一参数梯度含 NaN 时会把
-            # global norm 变成 NaN，coef=NaN 导致所有梯度被污染、权重全 NaN。
-            # backward 后若发现任何非有限梯度，则跳过本次 step（与 loss 检查互补）。
             all_params = (list(self.policy_params)
                           + list(self.critic.parameters())
                           + list(self.cost_critic.parameters()))
@@ -830,15 +774,9 @@ class DCMARLCBFAgent:
         # successfully projects actions to safety. This prevents dual λ from
         # ever increasing. We use QP slack as a proxy for constraint pressure:
         # large slack → nominal action was far from safe → dual should increase.
-        # [Fix] 使用 cost_returns（GAE计算，非零）替代 constraint_cost（恒为零）
         if self.total_iterations % self.dual_update_freq == 0:
             cost_return_signal = cost_returns.mean().item() if cost_returns.numel() > 0 else 0.0
-            # 备选：CBF loss 作为约束压力代理
-            cbf_signal = avg_cbf_loss * 0.1  # 缩放（从 0.01 提升到 0.1）
-            # [优化] 移除 1e-2 保底：约束压力真实为 0（无碰撞、CBF loss 收敛）时
-            # λ 不应增长。此前保底使 λ 单调上升（0.097→0.153），安全惩罚持续加大
-            # 把策略推向保守行为，是 success_rate 先升后降（66.7%→0%）的诱因之一。
-            # 安全由 CBF-QP 硬约束保证，λ 只在真实违规/约束压力大时上升。
+            cbf_signal = avg_cbf_loss * 0.1
             effective_cost = max(cost_return_signal, cbf_signal)
             self.constraint_tracker.update(effective_cost)
             self._update_dual_variables(effective_cost, self.total_iterations)
@@ -866,8 +804,6 @@ class DCMARLCBFAgent:
         }
         return metrics
 
-    # [Fix-P2] 已删除死代码 _compute_cbf_loss(batch)：update() 实际调用
-    # _compute_cbf_loss_from_batch(mb)，此方法从未被调用（约 100 行无引用代码）。
 
     def _compute_cbf_loss_from_batch(self, mb: Dict[str, torch.Tensor]) -> torch.Tensor:
         """Compute CBF loss from a mini-batch dict (used inside PPO loop).
@@ -946,8 +882,6 @@ class DCMARLCBFAgent:
             mask = torch.ones(B_eff, 1, device=self.device, dtype=torch.bool)
 
         # CBF value
-        # [Fix-P0] pos 取 pos_dim 维（uav3d 含 z 轴）；[Fix-P0] 传入 vel_i/vel_j，
-        # 使 Eq.9 edge 特征的 Δv 在训练路径也生效（此前恒为零）。
         vel_i_b = obs_all[:, self.pos_dim:2 * self.pos_dim] if self._use_vel_obs else None
         vel_j_b = obs_neigh[:, :, self.pos_dim:2 * self.pos_dim] if self._use_vel_obs else None
         delta_h = self.gnn_cbf(
@@ -962,30 +896,23 @@ class DCMARLCBFAgent:
 
         # Lie derivatives (simplified for speed inside PPO loop)
         dh_ds_f, dh_ds_g = self._compute_lie_derivatives_batch(obs_all, obs_neigh, mask)
-        # [Fix] 安全区 alpha_h 加上上限，防止 h 过大导致约束过松
         h_cap = self.safety_distance * 5
         h_theta_sq = h_theta.squeeze(-1)
         alpha_h = torch.where(
             h_theta_sq >= 0,
-            0.5 * torch.clamp(h_theta_sq, max=h_cap),  # 安全区: 有上限
-            2.0 * h_theta_sq,                           # 危险区: 不变
+            0.5 * torch.clamp(h_theta_sq, max=h_cap),
+            2.0 * h_theta_sq,
         )
 
         # CBF condition violation
         cbf_condition = dh_ds_f + (dh_ds_g * act_all).sum(dim=-1) + alpha_h
         loss_condition = (torch.clamp(-cbf_condition, min=0.0) ** 2).mean()
 
-        # Margin loss: 鼓励 h_θ 保持正值，增大安全裕度
         margin_loss = (torch.clamp(-h_theta.squeeze(-1), min=0.0) ** 2).mean()
 
-        # [Fix-F4] 删除重复的 loss_h_positive（与 margin_loss 完全相同），
-        # 合并权重 0.1 + 0.05 = 0.15；保留 Lie 导数平滑项
-        loss_smooth = (dh_ds_f.pow(2)).mean()  # 鼓励 Lf_h 接近 0（平稳）
+        loss_smooth = (dh_ds_f.pow(2)).mean()
 
-        # [Fix] 删除 h_upper_loss（权重仅 0.01，与 margin_loss 冲突，safety margin 已稳定）
 
-        # [Fix-P2] smoothness 权重提取为配置项 cbf_smoothness_weight（默认 0.01，数值不变）；
-        # margin 权重 0.15 为 Fix-F4 合并的 0.1+0.05，保留现状。
         return loss_condition + 0.15 * margin_loss + self.config.cbf_smoothness_weight * loss_smooth
 
     def _compute_lie_derivatives_batch(
@@ -1012,9 +939,6 @@ class DCMARLCBFAgent:
         obs_grad = obs.clone().requires_grad_(True)
 
         # Forward through GNN-CBF
-        # [Fix-P0] pos 取 pos_dim 维（uav3d 含 z 轴）；[Fix-P0] 传入 vel 使 Δv 生效。
-        # 注：mini-batch 路径缺少行→节点索引映射，不传 neighbor_indices（1-hop 近似）；
-        # select_action 的部署路径已传（真多层）。梯度仍经邻居特征传播。
         vel_i = obs_grad[:, self.pos_dim:2 * self.pos_dim] if self._use_vel_obs else None
         vel_j = obs_neigh[:, :, self.pos_dim:2 * self.pos_dim] if self._use_vel_obs else None
         delta_h = self.gnn_cbf(
@@ -1033,11 +957,9 @@ class DCMARLCBFAgent:
         if grad_delta_h is None:
             grad_delta_h = torch.zeros_like(obs)
 
-        # [Fix-P1] h_base改为线性距离，梯度同步为单位方向向量
         # h_base_i = min_j ||p_i - p_j|| - d_safe
         # ∂h_base_i/∂p_i = (p_i - p_closest) / ||p_i - p_closest||
         # Without this, GNN zero-init → delta_h=0 → grad=0 → Lie=0 → loss=0
-        # [Fix-P0] positions 取 pos_dim 维（uav3d 的 z 轴参与最近邻与梯度）
         positions = obs[:, :self.pos_dim].detach()
         grad_h_base = torch.zeros_like(obs)
         n = obs.shape[0]
@@ -1048,7 +970,6 @@ class DCMARLCBFAgent:
             # Clamp to avoid inf when agents overlap
             dist_sq = dist_sq.clamp(max=1e8)
             closest = dist_sq.argmin(dim=-1)  # (n,)
-            # 线性距离的单位方向向量梯度
             dist = dist_sq.clamp(min=1e-8).gather(1, closest.unsqueeze(-1)).squeeze(-1).sqrt()
             grad_h_base[:, :self.pos_dim] = (positions - positions[closest]) / dist.unsqueeze(-1)
 
@@ -1057,7 +978,6 @@ class DCMARLCBFAgent:
 
         # Approximate f(s) and g(s)
         # f(s): drift — use velocity from obs as position drift
-        # [Fix-P0] 速度块用 pos_dim 偏移（uav3d 速度在 [3:6]，此前取 [2:4] 是错列）
         f_s = torch.zeros_like(obs)
         if self._use_vel_obs and self.obs_dim >= 2 * self.pos_dim:
             f_s[:, :self.pos_dim] = obs[:, self.pos_dim:2 * self.pos_dim]
@@ -1065,7 +985,6 @@ class DCMARLCBFAgent:
             f_s[:, :2] = obs[:, 2:4]
 
         # g(s): input matrix — action directly affects velocity
-        # [Fix-P0] 速度块偏移用 pos_dim（uav3d: g_s[:, 3:6, :] = I）
         g_s = torch.zeros(B, self.obs_dim, self.act_dim, device=self.device)
         for i in range(B):
             if self._use_vel_obs:
@@ -1114,7 +1033,6 @@ class DCMARLCBFAgent:
         per_agent_cost = constraint_cost / max(self.n_agents, 1)
 
         # Projected gradient ascent: λ_i ← max(0, λ_i + η_k · C_i)
-        # [Fix] 添加上限 0.5，防止 dual 增长过快导致过度约束
         self.dual_variables = torch.clamp(
             self.dual_variables + eta_k * per_agent_cost,
             min=0.0,
@@ -1168,8 +1086,6 @@ class DCMARLCBFAgent:
 
             for step in range(env.max_steps):
                 # Get neighbor graph
-                # [Fix-P0] 位置取 pos_dim 维（uav3d 含 z 轴），此前硬编码 2D 使
-                # 评估时的邻居图在 z 轴维度失真。
                 positions = obs[:, :self.pos_dim] if obs.shape[1] >= self.pos_dim \
                     else np.zeros((n_agents, self.pos_dim))
                 neighbors = env.get_neighbor_graph(positions)
@@ -1205,7 +1121,6 @@ class DCMARLCBFAgent:
                     break
 
             collision_rates.append(episode_collisions / max(episode_steps, 1))
-            # 使用per-agent成功率
             if hasattr(env, 'reached_goal'):
                 individual_sr = float(np.mean(env.reached_goal))
             elif hasattr(env, 'task_complete'):
@@ -1238,7 +1153,8 @@ class DCMARLCBFAgent:
     def _compute_base_cbf(self, positions: np.ndarray) -> np.ndarray:
         """Compute base CBF values h_base = min_j(||p_i-p_j||) - d_safe.
 
-        [Fix-P1] 改为线性距离（而非平方距离），梯度更均匀，安全边界更直观。
+        Uses linear distance (instead of squared distance) for smoother
+        gradients and a more intuitive safety boundary.
 
         Args:
             positions: (n_agents, 2) agent positions.
@@ -1254,7 +1170,6 @@ class DCMARLCBFAgent:
         dist_sq = np.sum(diff ** 2, axis=-1)  # (n, n)
         np.fill_diagonal(dist_sq, np.inf)
         min_dist_sq = np.min(dist_sq, axis=1)  # (n,)
-        # [Fix-P1] 线性距离CBF：h_base = ||p_i - p_j|| - d_safe
         min_dist = np.sqrt(min_dist_sq + 1e-8)
         h_base = min_dist - self.safety_distance
         return h_base

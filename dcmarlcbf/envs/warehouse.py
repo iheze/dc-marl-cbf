@@ -1,4 +1,4 @@
-"""仓库取送货导航环境"""
+"""Warehouse pickup/delivery navigation environment."""
 
 
 
@@ -278,11 +278,6 @@ class WarehouseEnv(BaseSafeEnv):
         reward_weights: Dict overriding default reward component weights.
     """
 
-    # [Fix-P2] 魔法数字收编为类常量（附来源说明）
-    #   - ACCEL_LIMIT_FACTOR：最大加速度限制 = 2.0 * v_max（每个 dt 内速度变化上限）
-    #   - INTERSECTION_DIST_FACTOR：交叉口冲突判定距离 = 1.5 * safety_distance
-    #   - SHELF_PENALTY：进入货架（不可通行）区域惩罚 -5.0
-    #   - INTERSECTION_PENALTY：交叉口未让行（右侧优先规则）惩罚 -2.0
     ACCEL_LIMIT_FACTOR = 2.0
     INTERSECTION_DIST_FACTOR = 1.5
     SHELF_PENALTY = -5.0
@@ -342,13 +337,13 @@ class WarehouseEnv(BaseSafeEnv):
 
         # Override reward weights for warehouse navigation
         self._reward_weights.update({
-            "goal": 80.0,            # 到达站点奖励
-            "completion_bonus": 150.0,  # 完成 bonus
-            "progress": 25.0,        # 进度奖励系数
-            "dense_dist": 5.0,       # 密集距离奖励系数（仓库空间较大需增强）
-            "close_bonus": 15.0,     # 站点附近中间奖励
-            "close_threshold": 3.0,  # 站点附近距离阈值（网格环境适当放大）
-            "collision": -15.0,      # 碰撞惩罚（走廊碰撞严重）
+            "goal": 80.0,
+            "completion_bonus": 150.0,
+            "progress": 25.0,
+            "dense_dist": 5.0,
+            "close_bonus": 15.0,
+            "close_threshold": 3.0,
+            "collision": -15.0,
         })
 
         # Override reward weights
@@ -511,8 +506,7 @@ class WarehouseEnv(BaseSafeEnv):
         self._carrying_load |= just_completed
 
         # --- Multi-component rewards ---
-        # [Fix] 调用基类通用奖励计算框架，消除重复代码
-        max_dist = np.sqrt(self.grid_width**2 + self.grid_height**2)  # 仓库对角线最大距离
+        max_dist = np.sqrt(self.grid_width**2 + self.grid_height**2)
         rewards = self._compute_shaped_reward(
             goals=self.targets,
             prev_dist=prev_dist,
@@ -522,8 +516,6 @@ class WarehouseEnv(BaseSafeEnv):
             max_dist=max_dist,
             prev_actions=self._prev_actions,
         )
-        # --- Warehouse 环境特定奖励项 ---
-        # Shelf penalty (进入货架区域惩罚)
         rewards += self.SHELF_PENALTY * on_shelf.astype(np.float64)
         # Head-on corridor collision extra penalty
         rewards += self.corridor_collision_penalty * head_on.astype(np.float64)
@@ -606,12 +598,7 @@ class WarehouseEnv(BaseSafeEnv):
             return self._render_ascii()
 
         if self._render_window is None:
-            # [Fix-P1] 持久保存 subplots 解包出的真实 Axes（self._ax）。
-            # 原代码从 self._render_window.axes 取 AxesStack 容器，随后
-            # ax.clear()/set_xlim()/add_patch() 会抛 AttributeError 崩溃。
             self._render_window, self._ax = plt.subplots(1, 1, figsize=(8, 6))
-            # set_window_title 需经 canvas.manager 调用（部分后端/版本的
-            # canvas 无该方法），此处做兼容处理，避免渲染时崩溃。
             mgr = getattr(self._render_window.canvas, "manager", None)
             if mgr is not None and hasattr(mgr, "set_window_title"):
                 mgr.set_window_title("WarehouseEnv")
@@ -660,14 +647,11 @@ class WarehouseEnv(BaseSafeEnv):
                 )
 
         if mode == "rgb_array":
-            # [Fix-P1] 用现代 API 获取像素缓冲：tostring_rgb 在新版 matplotlib
-            # 中已移除（FigureCanvasAgg 无该方法），改用 buffer_rgba 后去掉 alpha。
             self._render_window.canvas.draw()
             w, h = self._render_window.canvas.get_width_height()
             buf = np.asarray(self._render_window.canvas.buffer_rgba())
             return buf.reshape(h, w, 4)[:, :, :3].copy()
 
-        # [Fix-P1] Figure.show() 不接受 block 参数，改用 plt.show(block=False)
         self._render_window.canvas.draw_idle()
         plt.show(block=False)
         return None

@@ -1,4 +1,4 @@
-"""绘制训练曲线（成功率/碰撞率 vs 迭代次数）"""
+"""Plot training curves (success/collision rate vs iteration)."""
 
 
 
@@ -54,7 +54,6 @@ _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 _ROOT_DIR = os.path.dirname(_SCRIPT_DIR)
 ROOT = os.path.join(_ROOT_DIR, "experiment_results")
 FIG_DIR = os.path.join(_SCRIPT_DIR, "figures")
-# (环境, 该环境种子数)：grid2d/uav3d 为 5 seeds，warehouse 为 3 seeds
 ENVS = [("grid2d", 5), ("uav3d", 5), ("warehouse", 3)]
 ENV_LABEL = {"grid2d": "2D Grid (4 agents)", "uav3d": "UAV 3D (3 UAVs)",
              "warehouse": "Warehouse (6 agents)"}
@@ -150,8 +149,7 @@ for _env, _n_s in [("grid2d", 5), ("uav3d", 5), ("warehouse", 3)]:
 
 
 def load_eval_curves(env, method, n_seeds, metric='success_rate'):
-    """返回 (iters, values_matrix) 或 None。排除 checkpoint='best' 行。
-    当无真实数据时返回 mock 数据。"""
+    """Return (iters, values_matrix) or None, excluding checkpoint='best' rows; mock data when no real data exists."""
     common_iters = None
     per_seed = []
     for s in range(n_seeds):
@@ -214,7 +212,7 @@ def plot_env(env, metric, n_seeds, out_dir):
 
 
 def _draw_axis(ax, env, n_seeds, metric, with_legend, panel_label):
-    """在单个子图上画某环境某指标的全部方法曲线。"""
+    """Plot all methods for one environment/metric on a single subplot."""
     ylab = {"success_rate": "Success rate (%)", "collision_rate": "Collision rate (%)"}
     for m in METHODS:
         rows, mats = load_eval_curves(env, m, n_seeds, metric)
@@ -256,7 +254,7 @@ def _draw_axis(ax, env, n_seeds, metric, with_legend, panel_label):
 
 
 def plot_appendix_figure():
-    """附录组合图：2 行（success rate / collision rate）× 3 列（环境），输出矢量 PDF。"""
+    """Appendix combined figure: 2 rows (success/collision rate) x 3 columns (envs), vector PDF output."""
     os.makedirs(FIG_DIR, exist_ok=True)
     fig, axes = plt.subplots(2, 3, figsize=(6.85, 3.9))
     fig.subplots_adjust(hspace=0.58, wspace=0.32, top=0.88)

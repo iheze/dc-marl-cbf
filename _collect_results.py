@@ -1,4 +1,4 @@
-"""收集实验结果并输出统一汇总"""
+"""Collect experiment results and output a unified summary."""
 
 
 
@@ -32,7 +32,6 @@ for env in ENVS:
                 f"  makespan={ms[0]:7.1f}  soc={soc[0]:10.1f}  margin={sm[0]:8.2f}")
         print(line)
 
-# 消融
 print(f"\n{'='*78}\nAblation (CBF off)\n{'='*78}")
 for env in ["grid2d", "uav3d"]:
     for m in ["dcmarlcbf"]:

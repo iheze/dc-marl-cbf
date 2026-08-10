@@ -1,4 +1,4 @@
-"""训练工具函数（GAE、缓冲区、标准化等）"""
+"""Training utilities (GAE, buffers, normalisation, etc.)."""
 
 
 
@@ -589,8 +589,6 @@ class ReplayBuffer:
         if not self.data:
             self.data = batch
         else:
-            # [Fix-P2] 后续 push 出现首条 batch 没有的键时明确报错，
-            # 避免新键被静默丢弃导致数据丢失（此前仅对已有键做 cat）
             for k, v in batch.items():
                 if k in self.data:
                     self.data[k] = torch.cat([self.data[k], v], dim=0)

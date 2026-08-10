@@ -1,4 +1,4 @@
-"""训练与环境的超参数配置"""
+"""Hyperparameter configuration for training and environments."""
 
 
 
@@ -132,10 +132,7 @@ class TrainConfig:
     cbf_loss_annealing: bool = True         # whether to anneal β over training
     cbf_annealing_start: float = 0.1        # β start value when annealing
     cbf_annealing_end: float = 1.0          # β final value after annealing
-    cbf_annealing_steps: int = 10000        # [优化] β 退火步数 100000→10000：原值与训练量
-                                            # (5000 iter) 严重不匹配，训练全程 β≈0.145，
-                                            # CBF loss 几乎未生效；现训练中期 β 即达 ~0.55，
-                                            # 让 gnn-CBF 学习真正参与训练，提升安全性（低碰撞率）。
+    cbf_annealing_steps: int = 10000
     batch_size_episodes: int = 32           # number of episodes per batch
     training_iterations: int = 10 ** 6      # total training iterations
 
@@ -163,11 +160,10 @@ class TrainConfig:
     cbf_qp_horizon: int = 1                 # H_QP, QP look-ahead horizon
     safety_distance: float = 0.5            # d_safe in Eq.(7), minimum safe distance
 
-    # --- CBF 训练细节（[Fix-P2] 魔法数字提取为配置项） ---
-    cbf_enabled: bool = True                # 消融开关：False 时跳过 GNN-CBF + CBF-QP，纯 MAPPO 策略
-    alpha_ramp_steps: int = 5000            # select_action 中安全动作混合比例 α 的退火步数
-    cbf_margin_weight: float = 0.1          # CBF margin loss 权重（Eq.24 中 β_margin）
-    cbf_smoothness_weight: float = 0.01     # CBF smoothness 正则权重（Eq.24 中 γ_smooth）
+    cbf_enabled: bool = True
+    alpha_ramp_steps: int = 5000
+    cbf_margin_weight: float = 0.1
+    cbf_smoothness_weight: float = 0.01
 
     # --- Observation / Value normalisation (Section 4.2) ---
     use_obs_norm: bool = True               # normalise observations using RunningMeanStd
@@ -267,7 +263,6 @@ class TrainConfig:
             Step size η_k for this iteration.
         """
         if self.dual_step_size_schedule == "diminishing":
-            # Eq.(9): diminishing step size（指数从 0.3 改回 0.5，加快衰减防止 dual 增长过快）
             return self.initial_dual_step_size / ((iteration + 1) ** 0.5)
         return self.initial_dual_step_size
 
@@ -348,7 +343,6 @@ def parse_args(argv: Optional[list] = None) -> argparse.Namespace:
                         help="Number of GNN message-passing layers L")
     parser.add_argument("--gnn-hidden-dim", type=int, default=128,
                         help="Hidden dimension for GNN layers")
-    # [Fix-P1] 补充新增配置项的 CLI 参数：gnn_edge_dim 此前只能改 dataclass
     parser.add_argument("--gnn-edge-dim", type=int, default=8,
                         help="Edge feature dimension for GNN-CBF attention (Eq.9)")
     parser.add_argument("--attention-heads", type=int, default=4,
@@ -365,7 +359,6 @@ def parse_args(argv: Optional[list] = None) -> argparse.Namespace:
 
     # --- Optimisation ---
     parser.add_argument("--policy-lr", type=float, default=3e-4)
-    # [Fix] default 与 TrainConfig.value_lr=5e-4 保持一致
     parser.add_argument("--value-lr", type=float, default=5e-4,
                         help="Critic V network learning rate (default: 5e-4)")
     parser.add_argument("--cbf-loss-weight", type=float, default=1.0,
@@ -390,8 +383,6 @@ def parse_args(argv: Optional[list] = None) -> argparse.Namespace:
                         help="Number of PPO epochs per rollout")
     parser.add_argument("--mini-batch-size", type=int, default=256,
                         help="Mini-batch size for PPO updates")
-    # [Fix-P1] 修复默认值不一致：TrainConfig.entropy_coef=0.1（已调优），
-    # 原 CLI 默认 0.05 会静默覆盖 dataclass 值。
     parser.add_argument("--entropy-coef", type=float, default=0.1,
                         help="Entropy bonus coefficient c_H (default: 0.1)")
     parser.add_argument("--value-loss-coef", type=float, default=0.5,
@@ -399,14 +390,12 @@ def parse_args(argv: Optional[list] = None) -> argparse.Namespace:
     parser.add_argument("--max-grad-norm", type=float, default=0.5,
                         help="Gradient clipping threshold")
 
-    # --- CBF training (Eq.24 权重) ---
-    # [Fix-P1] 补充新增配置项的 CLI 参数（此前只能改 dataclass）
     parser.add_argument("--alpha-ramp-steps", type=int, default=5000,
-                        help="select_action 中安全动作混合比例 α 的退火步数")
+                        help="""Annealing steps for the safe-action mixing ratio in select_action""")
     parser.add_argument("--cbf-margin-weight", type=float, default=0.1,
-                        help="β_margin: CBF margin loss 权重（Eq.24）")
+                        help="""beta_margin: CBF margin loss weight (Eq.24)""")
     parser.add_argument("--cbf-smoothness-weight", type=float, default=0.01,
-                        help="γ_smooth: CBF smoothness 正则权重（Eq.24）")
+                        help="""gamma_smooth: CBF smoothness regularisation weight (Eq.24)""")
 
     # --- Dual decomposition (Section 3.3, Eq.8-9) ---
     parser.add_argument("--dual-dim", type=int, default=4,

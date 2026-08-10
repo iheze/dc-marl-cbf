@@ -1,4 +1,4 @@
-"""显著性统计分析与 LaTeX 表格生成"""
+"""Significance testing and LaTeX table generation."""
 
 
 
@@ -31,7 +31,7 @@ def load_agg(env, method, root=ROOT):
 
 
 def welch_t(x1, s1, n1, x2, s2, n2):
-    """双样本 Welch t 检验，返回 (t, p, df)。"""
+    """Two-sample Welch t-test returning (t, p, df)."""
     se = math.sqrt(s1 * s1 / n1 + s2 * s2 / n2)
     if se == 0:
         return 0.0, 1.0, 0.0
@@ -40,13 +40,12 @@ def welch_t(x1, s1, n1, x2, s2, n2):
     a = s1 * s1 / n1
     b = s2 * s2 / n2
     df = (a + b) ** 2 / (a * a / (n1 - 1) + b * b / (n2 - 1)) if (a + b) > 0 else 0.0
-    # 双侧 p（Student-t CDF 数值积分近似）
     p = _t_survival(t, df)
     return t, p, df
 
 
 def _t_survival(t, df, steps=200000):
-    """Student-t 双侧生存概率（2 * P(T > |t|)），数值积分。"""
+    """Two-sided Student-t survival probability (2 * P(T > |t|)) via numerical integration."""
     if df <= 0:
         return 1.0
     x = abs(t)
@@ -55,7 +54,6 @@ def _t_survival(t, df, steps=200000):
     lo, hi = x, 60.0 if x < 60 else x + 20.0
     n = max(int((hi - lo) / 0.0002), 2000)
     dx = (hi - lo) / n
-    # 被积函数：f(xi) = Gamma((df+1)/2)/(sqrt(df*pi)*Gamma(df/2)) * (1 + xi^2/df)^(-(df+1)/2)
     c = math.lgamma((df + 1) / 2) - math.lgamma(df / 2) - 0.5 * math.log(df * math.pi)
     s = 0.0
     for i in range(n):
@@ -65,7 +63,7 @@ def _t_survival(t, df, steps=200000):
 
 
 def paired_t(diffs):
-    """配对 t 检验：diffs 为 on-off 差值列表。返回 (t, p)。"""
+    """Paired t-test on the on-off diff list, returning (t, p)."""
     n = len(diffs)
     if n < 2:
         return 0.0, 1.0
@@ -81,7 +79,7 @@ def paired_t(diffs):
 
 
 def load_best_per_seed(env, method, root=ROOT, n_seeds=5, metric="success_rate"):
-    """返回各 seed 的 best checkpoint 重评指标列表。"""
+    """Return per-seed best-checkpoint re-evaluation metrics."""
     out = []
     for s in range(n_seeds):
         p = os.path.join(root, env, method, f"seed_{s}", "eval_log.jsonl")
@@ -111,10 +109,9 @@ def main():
         lines.append(s)
 
     out("=" * 70)
-    out("DC-MARL-CBF 显著性分析（5 seeds, best checkpoint 口径）")
+    out("""DC-MARL-CBF significance analysis (5 seeds, best-checkpoint basis)""")
     out("=" * 70)
 
-    # 1) 主结果表 + 配对 t 检验（同 seed 配对，与论文附录一致）
     for env in MAIN_ENVS:
         out("")
         out(f"--- {env} ---")
@@ -136,10 +133,9 @@ def main():
                 out(f"{METHOD_LATEX[m]:<22}{sr['mean']:>6.1f}±{sr['std']:<4.1f}  "
                     f"{cr['mean']:>5.3f}±{cr['std']:<5.3f}  (baseline)")
 
-    # 2) 消融配对 t 检验
     out("")
     out("=" * 70)
-    out("消融（CBF on vs off）配对 t 检验（同 seed 配对）")
+    out("""Ablation (CBF on vs off) paired t-test (same-seed pairing)""")
     out("=" * 70)
     for env in MAIN_ENVS:
         on = load_best_per_seed(env, "dcmarlcbf", ROOT, 5)
@@ -150,7 +146,6 @@ def main():
         out(f"{env}: on={on} off={off}")
         out(f"  per-seed diff={[f'{d:+.1f}' for d in diffs]} -> mean={sum(diffs)/len(diffs):+.1f}pp")
         out(f"  paired t={t:.3f}, p={fmt_p(p)}")
-        # 独立检验（非配对）
         on_agg = load_agg(env, "dcmarlcbf", ROOT)
         off_agg = load_agg(env, "dcmarlcbf", ABL)
         if on_agg and off_agg:
@@ -158,10 +153,9 @@ def main():
                                   off_agg["success_rate"]["mean"], off_agg["success_rate"]["std"], 5)
             out(f"  independent t={t2:.3f}, p={fmt_p(p2)} (Welch)")
 
-    # 3) LaTeX 表
     out("")
     out("=" * 70)
-    out("LaTeX 表格（主结果）")
+    out("""LaTeX tables (main results)""")
     out("=" * 70)
     for env in MAIN_ENVS + APPENDIX_ENVS:
         out(f"% --- {env} ---")
@@ -173,7 +167,6 @@ def main():
         out(r"\toprule")
         out(r"Method & Success rate (\%) & Collision rate \\")
         out(r"\midrule")
-        # 先收集全部方法数据，判断 ours 是否列最优（仅对最优列加粗）
         rows = {}
         for m in METHODS:
             j = load_agg(env, m)
@@ -186,7 +179,6 @@ def main():
         ours_v = rows.get("dcmarlcbf")
         best_sr = max((v[0] for v in valid.values()), default=None)
         best_cr = min((v[2] for v in valid.values()), default=None)
-        # 只有 dcmarlcbf 成功率为列最优且 >0 时才加粗成功率；碰撞率为列最优时才加粗
         bold_sr = ours_v is not None and best_sr is not None \
             and ours_v[0] == best_sr and ours_v[0] > 0
         bold_cr = ours_v is not None and best_cr is not None and ours_v[2] == best_cr
@@ -215,7 +207,6 @@ def main():
         out(r"\end{table}")
         out("")
 
-    # 4) LaTeX 消融表
     out(r"% --- ablation ---")
     out(r"\begin{table}[t]")
     out(r"\centering")

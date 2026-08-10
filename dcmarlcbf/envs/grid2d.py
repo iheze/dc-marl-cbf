@@ -1,4 +1,4 @@
-"""2D 栅格导航环境"""
+"""2D grid navigation environment."""
 
 
 
@@ -318,8 +318,7 @@ class Grid2DEnv(BaseSafeEnv):
         self.reached_goal |= just_reached
 
         # --- Multi-component reward ---
-        # [Fix] 调用基类通用奖励计算框架，消除重复代码
-        max_dist = np.sqrt(self.workspace_size**2 * 2)  # 对角线最大距离
+        max_dist = np.sqrt(self.workspace_size**2 * 2)
         rewards = self._compute_shaped_reward(
             goals=self.goals,
             prev_dist=prev_dist,

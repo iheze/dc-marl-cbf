@@ -1,11 +1,10 @@
-"""生成 DC-MARL-CBF 与基线的配对 t 检验统计"""
+"""Generate paired t-test statistics for DC-MARL-CBF vs baselines."""
 
 
 
 import json, math, os
 
 ROOT = "experiment_results"
-# (环境, 该环境种子数)：grid2d/uav3d 为 5 seeds，warehouse 为 3 seeds
 ENVS = [("grid2d", 5), ("uav3d", 5), ("warehouse", 3)]
 METHODS = ["dcmarlcbf", "cbs", "maddpg", "mappo_lagrangian", "macpo", "gcbf_plus", "hmarl_cbf"]
 
@@ -47,7 +46,7 @@ def paired(diffs):
     sd = math.sqrt(var)
     if sd == 0:
         if mean == 0:
-            return 0.0, 1.0  # 两方法逐种子完全相同，无差异
+            return 0.0, 1.0
         return (float("inf") if mean > 0 else float("-inf")), 0.0
     t = mean / (sd / math.sqrt(n))
     return t, t_survival(t, n - 1)
@@ -84,7 +83,6 @@ def main():
                 diffs = [o[metric] - b[metric] for o, b in pairs]
                 t, p = paired(diffs)
                 rows.append((m, (t, p, sum(diffs) / len(diffs))))
-                # 逐种子原始值与差异（供补充材料）
                 metric_out[m] = {
                     "n_pairs": len(pairs),
                     "ours_per_seed": [round(o[metric], 4) for o, _ in pairs],

@@ -1,4 +1,4 @@
-"""实验评估与指标汇总"""
+"""Experiment evaluation and metric aggregation."""
 
 
 
@@ -11,7 +11,6 @@ from typing import Dict, List, Optional, Tuple
 from collections import defaultdict
 
 
-# 方法名映射：内部名 → 显示名
 METHOD_DISPLAY = {
     'dcmarlcbf': 'DC-MARL-CBF',
     'cbs': 'CBS',
@@ -22,7 +21,6 @@ METHOD_DISPLAY = {
     'hmarl_cbf': 'HMARL-CBF',
 }
 
-# 环境名映射：内部名 → 显示名
 ENV_DISPLAY = {
     'grid2d': '2D Grid',
     'mujoco_safe': 'MuJoCo',
@@ -32,29 +30,26 @@ ENV_DISPLAY = {
 
 
 class ExperimentEvaluator:
-    """实验结果评估与聚合器。
+    """Experiment evaluator and aggregator.
 
-    功能：
-    1. 从JSONL日志读取单次实验结果
-    2. 聚合多种子结果（均值±标准差）
-    3. 生成可扩展性数据（按agent数量分组）
-    4. 输出标准格式JSON供图表脚本使用
+    Reads per-run results from JSONL logs, aggregates across seeds
+    (mean +/- std), generates scalability data by agent count, and
+    outputs standard JSON for the plotting scripts.
     """
 
     def __init__(self, results_dir: str = 'experiment_results'):
         self.results_dir = Path(results_dir)
 
     # ------------------------------------------------------------------
-    # 核心：读取单个seed的日志
     # ------------------------------------------------------------------
     def load_seed_results(self, env_name: str, method_name: str, seed: int) -> dict:
-        """加载单个seed的训练和评估日志。
+        """Load training and evaluation logs for a single seed.
 
-        读取:
+        Reads:
         - {results_dir}/{env_name}/{method_name}/seed_{seed}/train_log.jsonl
         - {results_dir}/{env_name}/{method_name}/seed_{seed}/eval_log.jsonl
 
-        返回: dict with 'train_metrics' and 'eval_metrics' lists
+        Returns: dict with 'train_metrics' and 'eval_metrics' lists
         """
         seed_dir = self.results_dir / env_name / method_name / f'seed_{seed}'
         result: dict = {'train_metrics': [], 'eval_metrics': []}
@@ -78,32 +73,22 @@ class ExperimentEvaluator:
         return result
 
     # ------------------------------------------------------------------
-    # 聚合多种子
     # ------------------------------------------------------------------
     def aggregate_seeds(self, env_name: str, method_name: str,
                         n_seeds: int = 5) -> dict:
-        """聚合多种子结果。
+        """Aggregate results across seeds.
 
-        对每个metric计算：
-        - mean: 各seed最终指标的均值
-        - std: 各seed最终指标的标准差
-        - values: 各seed的最终指标原始值
-        - trajectory_mean: 训练曲线各时间点的均值
-        - trajectory_std: 训练曲线各时间点的标准差
-
-        返回格式见模块docstring。
+        For each metric computes mean/std over the seed final values
+        and mean/std training trajectories.
         """
-        # 收集各seed的最终eval指标
         eval_keys = [
             'collision_rate', 'success_rate', 'makespan', 'sum_of_costs',
             'inference_time_ms', 'safety_margin_mean', 'dual_variables_mean',
         ]
         seed_final: Dict[str, List[float]] = {k: [] for k in eval_keys}
 
-        # 收集训练曲线（按iteration对齐）
         train_curve_keys = ['collision_rate', 'policy_loss', 'value_loss',
                             'entropy', 'cbf_loss', 'constraint_cost']
-        # 每个seed的曲线: {key: {iteration: value}}
         seed_curves: Dict[str, List[Dict[int, float]]] = {
             k: [] for k in train_curve_keys
         }
@@ -118,18 +103,14 @@ class ExperimentEvaluator:
             data = self.load_seed_results(env_name, method_name, seed)
             seeds_completed.append(seed)
 
-            # 最终eval指标
             if data['eval_metrics']:
                 last_eval = data['eval_metrics'][-1]
                 for k in eval_keys:
                     if k in last_eval:
                         seed_final[k].append(float(last_eval[k]))
 
-            # 训练曲线 — 使用 eval_metrics 中的 iteration 序列
-            # eval_metrics 通常记录每个checkpoint的指标
             eval_entries = data['eval_metrics']
             if eval_entries:
-                # 对于 collision_rate 等，从eval日志构建曲线
                 for entry in eval_entries:
                     it = entry.get('iteration', 0)
                     for k in train_curve_keys:
@@ -149,7 +130,6 @@ class ExperimentEvaluator:
                 'training_curves': {},
             }
 
-        # 聚合最终指标
         main_results: Dict[str, dict] = {}
         for k in eval_keys:
             vals = seed_final[k]
@@ -163,13 +143,11 @@ class ExperimentEvaluator:
             else:
                 main_results[k] = {'mean': 0.0, 'std': 0.0, 'values': []}
 
-        # 聚合训练曲线
         training_curves: Dict[str, dict] = {}
         for k in train_curve_keys:
             curve_list = seed_curves[k]
             if not curve_list:
                 continue
-            # 按iteration分组
             it_values: Dict[int, List[float]] = defaultdict(list)
             for curve_entry in curve_list:
                 for it, val in curve_entry.items():
@@ -194,22 +172,13 @@ class ExperimentEvaluator:
         }
 
     # ------------------------------------------------------------------
-    # 可扩展性
     # ------------------------------------------------------------------
     def compute_scalability(self, env_name: str, method_name: str,
                             agent_counts: Optional[List[int]] = None) -> dict:
-        """计算可扩展性数据。
+        """Compute scalability data.
 
-        扫描 results_dir 下是否存在 {env_name}_{n_agents} 子目录，
-        或者从已有的聚合结果中推断。
-
-        返回格式：
-        {
-            "agents": [10, 20, 50, 100, 150, 200],
-            "collision_rate": {"mean": [...], "std": [...]},
-            "success_rate": {"mean": [...], "std": [...]},
-            "inference_time_ms": {"mean": [...], "std": [...]},
-        }
+        Scans results_dir for {env_name}_{n_agents} subdirectories or
+        infers the data from existing aggregated results.
         """
         if agent_counts is None:
             agent_counts = [10, 20, 50, 100, 150, 200]
@@ -220,7 +189,6 @@ class ExperimentEvaluator:
             result[m] = {'mean': [], 'std': []}
 
         for n in agent_counts:
-            # 尝试读取 {env_name}_n{n} 目录
             sub_env = f'{env_name}_n{n}'
             sub_dir = self.results_dir / sub_env / method_name
             if sub_dir.exists():
@@ -238,25 +206,13 @@ class ExperimentEvaluator:
         return result
 
     # ------------------------------------------------------------------
-    # 汇总
     # ------------------------------------------------------------------
     def generate_summary(self, env_names: List[str], method_names: List[str],
                          n_seeds: int = 5) -> dict:
-        """生成全部实验汇总。
+        """Generate the full experiment summary.
 
-        返回: {
-            "environments": {
-                env_name: {
-                    "methods": {
-                        method_name: aggregated_results
-                    }
-                }
-            },
-            "comparison_table": {
-                "collision_rate": {env: {method: value}},
-                ...
-            }
-        }
+        Returns: nested dict of environments -> methods -> aggregated
+        results, plus a comparison table of metrics per env/method.
         """
         environments: Dict[str, dict] = {}
         comparison_table: Dict[str, Dict[str, Dict[str, float]]] = defaultdict(
@@ -269,7 +225,6 @@ class ExperimentEvaluator:
                 agg = self.aggregate_seeds(env_name, method_name, n_seeds)
                 environments[env_name]['methods'][method_name] = agg
 
-                # 填充comparison table
                 for metric, vals in agg.get('main_results', {}).items():
                     comparison_table[metric][env_name][method_name] = vals.get('mean', 0.0)
 
@@ -279,10 +234,9 @@ class ExperimentEvaluator:
         }
 
     # ------------------------------------------------------------------
-    # 持久化
     # ------------------------------------------------------------------
     def save_aggregated(self, env_name: str, method_name: str, data: dict) -> None:
-        """保存聚合结果到 {results_dir}/{env_name}/{method_name}/aggregated.json"""
+        """Save aggregated results to {results_dir}/{env_name}/{method_name}/aggregated.json"""
         out_dir = self.results_dir / env_name / method_name
         out_dir.mkdir(parents=True, exist_ok=True)
         out_path = out_dir / 'aggregated.json'
@@ -290,7 +244,7 @@ class ExperimentEvaluator:
             json.dump(data, f, indent=2, default=str)
 
     def load_aggregated(self, env_name: str, method_name: str) -> Optional[dict]:
-        """加载已保存的聚合结果"""
+        """Load saved aggregated results."""
         path = self.results_dir / env_name / method_name / 'aggregated.json'
         if path.exists():
             with open(path, 'r') as f:
@@ -299,16 +253,15 @@ class ExperimentEvaluator:
 
 
 # =====================================================================
-# 便捷函数
 # =====================================================================
 
 def aggregate_all_results(results_dir: str = 'experiment_results',
                           n_seeds: int = 5) -> dict:
-    """聚合所有实验结果。
+    """Aggregate all experiment results.
 
-    扫描results_dir下的所有env/method组合，
-    对每个组合调用aggregate_seeds，
-    生成并保存所有aggregated.json和summary.json。
+    Scans all env/method combinations under results_dir, calls
+    aggregate_seeds for each, and saves all aggregated.json and
+    summary.json files.
     """
     results_path = Path(results_dir)
     if not results_path.exists():
@@ -316,14 +269,12 @@ def aggregate_all_results(results_dir: str = 'experiment_results',
 
     evaluator = ExperimentEvaluator(results_dir)
 
-    # 发现所有 env/method 组合
     env_dirs = [d for d in results_path.iterdir() if d.is_dir()]
     all_envs: List[str] = []
     all_methods: List[str] = set()  # type: ignore
 
     for env_dir in env_dirs:
         env_name = env_dir.name
-        # 跳过非环境目录（如 __pycache__）
         if env_name.startswith('__'):
             continue
         all_envs.append(env_name)
@@ -333,11 +284,9 @@ def aggregate_all_results(results_dir: str = 'experiment_results',
             method_name = method_dir.name
             all_methods.add(method_name)
 
-            # 聚合
             agg = evaluator.aggregate_seeds(env_name, method_name, n_seeds)
             evaluator.save_aggregated(env_name, method_name, agg)
 
-    # 生成汇总
     summary = evaluator.generate_summary(all_envs, sorted(all_methods), n_seeds)
     summary_path = results_path / 'summary.json'
     with open(summary_path, 'w') as f:
@@ -347,44 +296,15 @@ def aggregate_all_results(results_dir: str = 'experiment_results',
 
 
 def load_results_for_figures(results_dir: str = 'experiment_results') -> dict:
-    """加载图表脚本所需的所有数据。
+    """Load all data needed by the plotting scripts.
 
-    返回格式与generate_figures3.py中硬编码数据对应的结构：
-    {
-        "scalability": {
-            "agents": [10, 20, 50, 100, 150, 200],
-            "collision_rate": {method: {"mean": [...], "std": [...]}},
-            "success_rate": {method: {"mean": [...], "std": [...]}},
-            "inference_time_ms": {method: {"mean": [...], "std": [...]}},
-        },
-        "main_results": {
-            env_name: {
-                method: {
-                    "collision_rate": {"mean": x, "std": y},
-                    "success_rate": {"mean": x, "std": y},
-                    ...
-                }
-            }
-        },
-        "ablation": {
-            variant: {
-                "collision_rate": {"mean": x, "std": y},
-                ...
-            }
-        },
-        "training_curves": {
-            env_name: {
-                method: {
-                    metric: {"mean": [...], "std": [...]}
-                }
-            }
-        }
-    }
+    Returns a dict with scalability, main_results, ablation and
+    training_curves sections, matching the structure expected by
+    the plotting scripts.
     """
     results_path = Path(results_dir)
     evaluator = ExperimentEvaluator(results_dir)
 
-    # 发现环境和方法
     env_names: List[str] = []
     method_names: set = set()
 
@@ -398,7 +318,6 @@ def load_results_for_figures(results_dir: str = 'experiment_results') -> dict:
 
     method_names_sorted = sorted(method_names)
 
-    # --- 可扩展性数据 ---
     scalability: dict = {
         'agents': [10, 20, 50, 100, 150, 200],
         'collision_rate': {},
@@ -423,9 +342,8 @@ def load_results_for_figures(results_dir: str = 'experiment_results') -> dict:
                     'mean': scale['inference_time_ms']['mean'],
                     'std': scale['inference_time_ms']['std'],
                 }
-                break  # 只用第一个有数据的env
+                break
 
-    # --- 主结果 ---
     main_results: dict = {}
     for env in env_names:
         env_display = ENV_DISPLAY.get(env, env)
@@ -439,7 +357,6 @@ def load_results_for_figures(results_dir: str = 'experiment_results') -> dict:
                 method_display = METHOD_DISPLAY.get(method, method)
                 main_results[env_display][method_display] = agg['main_results']
 
-    # --- 消融实验 ---
     ablation: dict = {}
     ablation_dir = results_path / 'ablation'
     if ablation_dir.exists():
@@ -451,7 +368,6 @@ def load_results_for_figures(results_dir: str = 'experiment_results') -> dict:
                     with open(agg_file, 'r') as f:
                         ablation[variant] = json.load(f)
 
-    # --- 训练曲线 ---
     training_curves: dict = {}
     for env in env_names:
         env_display = ENV_DISPLAY.get(env, env)

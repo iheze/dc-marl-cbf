@@ -1,4 +1,4 @@
-"""MACPO 约束优化基线智能体"""
+"""MACPO constrained-optimisation baseline agent."""
 
 
 
@@ -51,8 +51,6 @@ class MACPOAgent:
         self.state_dim = env.state_dim
         self.name = "macpo"
 
-        # [Fix-P1] 位置维度：env.positions 列数（grid2d/warehouse/mujoco=2, uav3d=3）。
-        # 此前 evaluate() 硬编码 obs[:, :2]，UAV3D 的 z 轴被截断。
         if hasattr(env, "positions") and env.positions.shape[1] in (2, 3):
             self.pos_dim = env.positions.shape[1]
         else:
@@ -65,9 +63,6 @@ class MACPOAgent:
         self.cost_critic = MAPPOCritic(self.state_dim, h).to(self.device)
 
         # Optimizers for value networks only (policy updated via CPO)
-        # [Fix-P2] actor 主路径走 CPO 的 CG + line search（手动更新参数），仅当
-        # line search 失败回退 PPO 时才用 Adam；actor_optim 在 __init__ 创建并
-        # 复用，避免原 fallback 分支每次新建优化器导致动量/Adam 状态丢失。
         self.actor_optim = optim.Adam(self.actor.parameters(), lr=config.policy_lr)
         self.critic_optim = optim.Adam(self.critic.parameters(), lr=config.value_lr)
         self.cost_critic_optim = optim.Adam(self.cost_critic.parameters(), lr=config.value_lr)
@@ -101,12 +96,11 @@ class MACPOAgent:
         """Compute approximate KL divergence KL(pi_old || pi_new).
 
         Uses the single-sample estimator:
-            KL ≈ E_{a~pi_old}[log pi_new(a|s) - log pi_old(a|s)]
+            KL ~= E_{a~pi_old}[log pi_new(a|s) - log pi_old(a|s)]
 
-        [Fix-P1] 期望必须用 rollout 保存的旧 action（a_old）求：原实现对
-        pi_new 重新 rsample 出 action 再比较，采样分布与 pi_old 不一致，
-        KL 估计失真。现在用 self.actor.get_log_prob(obs, actions) 计算
-        pi_new(a_old) 的对数概率。
+        The expectation is computed over the old actions (a_old)
+        saved from the rollout, keeping the sampling distribution
+        consistent with pi_old.
 
         Args:
             obs: (batch, obs_dim) observations.
@@ -117,10 +111,8 @@ class MACPOAgent:
             Scalar mean KL divergence.
         """
         if actions is not None:
-            # [Fix-P1] 用 rollout 保存的旧 action：KL ≈ E[log π_new(a_old) - log π_old(a_old)]
             new_log_probs, _ = self.actor.get_log_prob(obs, actions)
         else:
-            # 回退路径：保持原行为（新策略采样），仅当无旧 action 可用时触发
             mean, log_std = self.actor(obs)
             std = log_std.exp()
             dist = torch.distributions.Normal(mean, std)
@@ -320,17 +312,15 @@ class MACPOAgent:
         with r = g^T F^{-1} g, s = g^T F^{-1} b, t = b^T F^{-1} b,
         c = J_C - d (constraint violation).
 
-        [Fix-P1] 按 CPO 论文 (Theorem 1, Eq. 31-34) 的 KKT 闭式解重写：
-          - Case 1 约束满足 (c <= 0)：纯 TRPO 步 s = sqrt(2δ/r) · F^{-1} g；
-          - Case 2 约束违反且对偶可行 (c^2 <= 2δt)：
-                ν* = sqrt((r·t - s^2) / (2δt - c^2))
-                λ* = (s + c·ν*) / t       （求解 λ* = (c - s/ν*)/(t/ν*^2) 的等价形式）
-                s  = (F^{-1} g - λ* F^{-1} b) / ν*
-          - Case 3 不可行 (c^2 > 2δt)：沿约束梯度方向的最短可行步
-                s = -sqrt(2δ/t) · F^{-1} b
-            使 b^T s + c <= 0，尽快回到可行域。
-        原实现为自造公式（λ 求解与缩放不源自 KKT 条件，且 denom 计算后未使用），
-        已被上述论文闭式解替代。
+        Uses the closed-form KKT solution from the CPO paper:
+          - Case 1 (c <= 0): pure TRPO step s = sqrt(2*delta/r) * F^{-1} g;
+          - Case 2 (c^2 <= 2*delta*t):
+                nu* = sqrt((r*t - s^2) / (2*delta*t - c^2))
+                lambda* = (s + c*nu*) / t
+                s = (F^{-1} g - lambda* F^{-1} b) / nu*
+          - Case 3 (c^2 > 2*delta*t): shortest feasible step along the
+            constraint gradient s = -sqrt(2*delta/t) * F^{-1} b,
+            returning to the feasible region quickly.
 
         Args:
             Hinv_g: F^{-1} g direction.
@@ -346,16 +336,13 @@ class MACPOAgent:
         delta = self.kl_delta
         c = constraint_violation  # c > 0 means constraint violated
 
-        # 论文定义：r = g^T F^{-1} g, s = g^T F^{-1} b, t = b^T F^{-1} b
         r = max(g_Hinv_g, 1e-10)
         s_val = g_Hinv_b
         t = max(b_Hinv_b, 1e-10)
 
-        # Case 1: 约束满足 (c <= 0)，纯 TRPO 步长（论文 Eq. 31）
         if c <= 0:
             return (2.0 * delta / r) ** 0.5 * Hinv_g
 
-        # Case 2: 约束违反且对偶问题可行（c^2 <= 2δt），论文闭式解 (Eq. 32-33)
         if c * c <= 2.0 * delta * t:
             nu_num = max(r * t - s_val * s_val, 0.0)
             nu = (nu_num / max(2.0 * delta * t - c * c, 1e-10)) ** 0.5
@@ -363,7 +350,6 @@ class MACPOAgent:
             step_dir = (Hinv_g - lam * Hinv_b) / nu
             return step_dir
 
-        # Case 3: 不可行（违反过重），沿约束梯度方向最小化违反（论文 Eq. 34）
         return -(2.0 * delta / t) ** 0.5 * Hinv_b
 
     # ──────────────────────────────────────────
@@ -489,12 +475,11 @@ class MACPOAgent:
         the expected cumulative constraint cost. The cost advantage
         is: A_c(s,a) = Q_c(s,a) - V_c(s)
 
-        [Fix-P1] 修复原实现的三个错误：
-          1. 基线 cost_values 用 cost_critic 对当前 states 的输出序列 V_c(s_t)，
-             替代恒 0 的零基线（零基线使 advantage 退化为原始成本信号）；
-          2. bootstrap 用 next_states 的 cost critic 输出 V_c(s_{t+1})，
-             替代原实现把当前 states 全部当作 next states 的错误；
-          3. 该函数原为死代码，update() 已改为调用本函数，统一实现。
+        Fixes three issues of the original implementation:
+          1. Uses V_c(s_t) from the cost critic as the baseline
+             instead of a constant zero baseline;
+          2. Bootstraps with V_c(s_{t+1}) from next states;
+          3. Unifies the implementation into this function used by update().
 
         Args:
             states: (T, state_dim) global states.
@@ -577,15 +562,11 @@ class MACPOAgent:
         act_agents = batch["actions"].reshape(T, self.n_agents, self.act_dim)
         obs_flat = obs_agents.reshape(T * self.n_agents, self.obs_dim)
         actions_flat = act_agents.reshape(T * self.n_agents, self.act_dim)
-        # [Fix-P0] trainer 按 per-agent 存储 log_probs：(T, n_agents)。先 reshape
-        # 取 per-step 均值得到 (T,)，后续 repeat_interleave(n_agents) 才能得到
-        # (T*n_agents,) 与 per-agent 的 new_log_probs 对齐；修复前直接
-        # reshape(-1) 得到 (T*n_agents,) 再 repeat 会膨胀为 (T*N*N,) 导致广播错误。
         old_log_probs = (
             batch["log_probs"].reshape(T, self.n_agents).mean(dim=1)
             if batch["log_probs"].numel() == T * self.n_agents
             else batch["log_probs"].reshape(T)
-        )  # (T,) per-step 均值
+        )
         rewards = batch["rewards"]   # (T, 1)
         values = batch["values"]     # (T,) or (T, 1)
         dones = batch["dones"]       # (T, 1)
@@ -611,10 +592,6 @@ class MACPOAgent:
         advantages = compute_advantages(advantages)
 
         # GAE for cost advantage
-        # [Fix-P1] 统一走 _compute_cost_advantage：基线为 cost_critic 对当前
-        # states 的输出序列 V_c(s_t)，bootstrap 用 next_states 的 cost critic
-        # 输出 V_c(s_{T+1})；修复原内联实现 cost_values=0 的零基线（GAE 退化为
-        # 原始成本信号，cost advantage 失真）。
         cost_advantages, cost_returns = self._compute_cost_advantage(
             states, next_states,
             constraint_cost.squeeze(-1), dones.squeeze(-1),
@@ -658,9 +635,6 @@ class MACPOAgent:
             cost_adv_per_agent, step_dir, old_params
         )
 
-        # [Fix-P2] 显式维护 policy_loss 变量（CPO 分支记录 surrogate 策略损失，
-        # fallback 分支记录 PPO clipped loss），替代原 'policy_loss' in dir()
-        # 的脆弱判断——该判断依赖变量是否在本次分支中被定义。
         policy_loss = torch.zeros((), device=self.device)
 
         # If line search failed, fall back to first-order PPO update
@@ -680,15 +654,11 @@ class MACPOAgent:
             penalty = max(0.0, constraint_violation) * 10.0
             total_loss = policy_loss + penalty * constraint_cost.mean()
 
-            # [Fix-P2] 复用 __init__ 创建的 actor_optim（原实现每次 fallback 新建
-            # Adam，Adam 动量/方差状态每次重置，优化不稳定）
             self.actor_optim.zero_grad()
             total_loss.backward()
             nn.utils.clip_grad_norm_(self.actor.parameters(), self.max_grad_norm)
             self.actor_optim.step()
         else:
-            # [Fix-P2] CPO 主路径：记录 surrogate 策略损失供日志
-            # （_compute_surrogate_objective 返回 -loss，取负得 PPO surrogate loss）
             with torch.no_grad():
                 policy_loss = torch.tensor(
                     -self._compute_surrogate_objective(
@@ -740,8 +710,6 @@ class MACPOAgent:
             "b_Hinv_b": b_Hinv_b,
         }
 
-    # [Fix-P1] save/load：参考主算法 dcmarlcbf_agent.save/load，保存各网络
-    # state_dict + 优化器 state_dict + iteration，支持断点续训。
     def save(self, path: str) -> None:
         """Save MACPO checkpoint with all networks and optimiser states.
 

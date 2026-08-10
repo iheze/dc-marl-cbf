@@ -1,4 +1,4 @@
-"""HMARL-CBF 分层基线智能体"""
+"""HMARL-CBF hierarchical baseline agent."""
 
 
 
@@ -53,8 +53,6 @@ class HMARLCBFAgent:
         self.safety_distance = config.safety_distance
         self.name = "hmarl_cbf"
 
-        # [Fix-P1] 位置维度：env.positions 列数（grid2d/warehouse/mujoco=2, uav3d=3）。
-        # 此前 CBF 过滤/evaluate 硬编码 obs[:, :2]，UAV3D 的 z 轴被截断。
         if hasattr(env, "positions") and env.positions.shape[1] in (2, 3):
             self.pos_dim = env.positions.shape[1]
         else:
@@ -202,8 +200,8 @@ class HMARLCBFAgent:
 
         Args:
             obs: (n_agents, obs_dim) current observations.
-            deterministic: [Fix-P1] 评估时（deterministic=True）取子目标均值，
-                避免随机采样导致评估结果波动；原实现无条件随机采样。
+            deterministic: When True (evaluation), uses the mean
+                sub-goal to avoid noisy evaluation results.
 
         Returns:
             sub_goals: (n_agents, act_dim) new sub-goals.
@@ -330,14 +328,12 @@ class HMARLCBFAgent:
         Uses sparse rewards: +1 when sub-goal is reached, 0 otherwise.
         PPO update with GAE on the high-level timescale.
 
-        [Fix-P1] 修复原实现的两个问题：
-          1. 高层 ratio 无效：原实现把"低层 actor 的 rollout log_prob"当作高层
-             策略的旧 log_prob，两个不同策略的密度比较在数学上无意义。现在在
-             更新前用高层 actor 参数快照计算旧 log_prob，得到合法 PPO ratio
-             r(θ) = π_θ(a)/π_θ_old(a)。
-          2. GAE bootstrap 错误：原实现把"低层 critic 的 values"当作高层 GAE
-             的基线，却用该基线去更新高层 critic，目标与网络不一致。现在高层
-             GAE 的值基线由高层 critic 自身计算。
+        Fixes two issues of the original implementation:
+          1. The high-level PPO ratio now uses the old log-prob
+             computed from a snapshot of the high-level actor before
+             the update;
+          2. High-level GAE now uses the high-level critic's own
+             value baseline instead of the low-level critic's values.
 
         Args:
             obs_batch: (T_high, n_agents, obs_dim) high-level observations.
@@ -375,7 +371,6 @@ class HMARLCBFAgent:
         adv_flat = advantages.squeeze(-1).unsqueeze(1).expand(H, self.n_agents).reshape(-1)  # (H*N,)
 
         # PPO update for high-level actor
-        # 用更新前参数快照计算旧 log_prob，得到合法 ratio（见 docstring Fix-P1）
         with torch.no_grad():
             old_lp_flat = self.high_actor.log_prob(obs_flat, sub_goals_flat)  # (H*N,)
         new_lp = self.high_actor.log_prob(obs_flat, sub_goals_flat)
@@ -463,8 +458,6 @@ class HMARLCBFAgent:
             "low_value_loss": low_value_loss.item(),
         }
 
-    # [Fix-P2] 已删除死代码 _update_low_level：update() 仅调用
-    # _update_low_level_simple，旧方法从未被调用且存在形状不一致问题。
 
     # ──────────────────────────────────────────
     # Public API
@@ -490,7 +483,6 @@ class HMARLCBFAgent:
             info: Dict with value, log_prob, sub_goal info.
         """
         # High-level: update sub-goals every H steps
-        # [Fix-P1] 评估时（deterministic=True）子目标也取均值，避免随机采样
         if self._current_subgoals is None or self._subgoal_age >= self.horizon:
             self._update_subgoals(obs, deterministic=deterministic)
 
@@ -544,9 +536,6 @@ class HMARLCBFAgent:
         states = batch["global_states"]        # (T, state_dim)
         next_states = batch["next_global_states"]  # (T, state_dim)
         T = states.shape[0]
-        # [Fix-P0] trainer 按 per-agent 存储 log_probs：(T, n_agents)。
-        # 原实现按 (T, 1) 使用并直接 reshape(T)，numel 不匹配会崩溃；
-        # 现在先 reshape 为 (T, n_agents) 再按 agent 取均值 → (T,)。
         old_log_probs = batch["log_probs"]  # (T, n_agents)
         old_log_probs_step = (
             old_log_probs.reshape(T, self.n_agents).mean(dim=1)
@@ -601,7 +590,6 @@ class HMARLCBFAgent:
         self.iteration += 1
         return {**low_metrics, **high_metrics}
 
-    # [Fix-P1] save/load：保存高/低层 actor-critic + 优化器 + iteration。
     def save(self, path: str) -> None:
         """Save HMARL-CBF checkpoint with all networks and optimiser states.
 

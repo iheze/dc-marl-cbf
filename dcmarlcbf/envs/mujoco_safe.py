@@ -1,4 +1,4 @@
-"""简化 MuJoCo 风格多智能体安全环境"""
+"""Simplified MuJoCo-style safe multi-agent environment."""
 
 
 
@@ -254,15 +254,12 @@ class SafeMultiAgentAntEnv(BaseSafeEnv):
         self.body_radius = self.morph_cfg["body_radius"]
 
         self.workspace_size = workspace_size
-        # [Fix-P3] 对称 workspace 标记：位置范围 [-W, W]（非 grid2d/warehouse 的 [0, W]）。
-        # 供 CBS 网格离散化识别坐标原点，避免负坐标目标被裁剪到网格角点。
         self.position_origin = -self.workspace_size
         self.dt = dt
         self.goal_radius = goal_radius
         self.cooperative_mode = cooperative_mode
         self.formation_center = formation_center
         self.formation_radius = formation_radius
-        # [Fix-P3] 记录用户是否显式指定 formation_center（显式指定则保持固定）
         self._formation_center_fixed = formation_center is not None
 
         if reward_weights is not None:
@@ -284,7 +281,6 @@ class SafeMultiAgentAntEnv(BaseSafeEnv):
         self.joint_vels = np.zeros((n_agents, self.N_JOINTS), dtype=np.float64)
         self.contact = np.zeros((n_agents, 2), dtype=np.float64)
         self.goals = np.zeros((n_agents, 2), dtype=np.float64)
-        # [Fix-P2] 删除死代码 self._prev_actions（从未被读取）
         self.contact_forces = np.zeros(n_agents, dtype=np.float64)
 
         # Rendering
@@ -330,10 +326,6 @@ class SafeMultiAgentAntEnv(BaseSafeEnv):
             0, 0.5, size=(self.n_agents, 2)
         )
 
-        # [Fix-P3] 每次 reset 根据当前 goals 重新计算 formation 中心
-        # 原实现仅首次 reset 设置一次（formation_center is None 时），后续
-        # reset 中 goals 变化后中心不再更新；现改为每次 reset 重算（用户
-        # 显式指定的 formation_center 除外，保持固定）。
         if self.cooperative_mode == "formation" and not self._formation_center_fixed:
             self.formation_center = tuple(np.mean(self.goals, axis=0).tolist())
 
@@ -433,10 +425,6 @@ class SafeMultiAgentAntEnv(BaseSafeEnv):
                         body_radius=self.body_radius,
                     )
                     if pen > 0:
-                        # [Fix-P3] 简化接触响应：以微小位置扰动近似接触力效果。
-                        # 注：弹簧-阻尼接触力可达数百 N，直接按 F/m 积分会破坏
-                        # 简化的运动学模型（数值不稳定），故取 0.001 缩放因子仅作
-                        # 微小位置修正——这是对真实接触动力学的显式简化近似。
                         self.positions[i] += force * self.dt * 0.001
                         self.positions[j] -= force * self.dt * 0.001
                         self.contact_forces[i] += np.linalg.norm(force)
@@ -497,11 +485,6 @@ class SafeMultiAgentAntEnv(BaseSafeEnv):
         # --- Info ---
         violations = self.compute_constraint_violation(self.positions)
 
-        # [Fix-P2] 速度约束上限改为动力学可达值（原 v_max=5.0 高于理论上限，
-        # 导致 vel_violations 恒为 0、约束形同虚设）
-        # 推导：稳态关节速度上限 ≈ max_action / damping = 1.0 / 0.2 = 5.0；
-        #       前向速度理论上限 = fw * (2 前腿 + 0.5*2 后腿) * 5 = fw * 15；
-        # 取理论上限的 90% 作为可达约束上限，保证学习过程中可触发速度违反。
         speed = np.linalg.norm(self.torso_vel[:, :2], axis=1)
         max_joint_vel = 1.0 / damping
         v_max = 0.9 * self.morph_cfg["forward_weight"] * 3.0 * max_joint_vel
@@ -604,12 +587,7 @@ class SafeMultiAgentAntEnv(BaseSafeEnv):
 
         W = self.workspace_size
         if self._render_window is None:
-            # [Fix-P1] 持久保存 subplots 解包出的真实 Axes（self._ax）。
-            # 原代码从 self._render_window.axes 取 AxesStack 容器，随后
-            # ax.clear()/set_xlim()/add_patch() 会抛 AttributeError 崩溃。
             self._render_window, self._ax = plt.subplots(1, 1, figsize=(6, 6))
-            # set_window_title 需经 canvas.manager 调用（部分后端/版本的
-            # canvas 无该方法），此处做兼容处理，避免渲染时崩溃。
             mgr = getattr(self._render_window.canvas, "manager", None)
             if mgr is not None and hasattr(mgr, "set_window_title"):
                 mgr.set_window_title(f"SafeMultiAgent ({self.morphology})")
@@ -656,14 +634,11 @@ class SafeMultiAgentAntEnv(BaseSafeEnv):
             ax.add_patch(circ)
 
         if mode == "rgb_array":
-            # [Fix-P1] 用现代 API 获取像素缓冲：tostring_rgb 在新版 matplotlib
-            # 中已移除（FigureCanvasAgg 无该方法），改用 buffer_rgba 后去掉 alpha。
             self._render_window.canvas.draw()
             w, h = self._render_window.canvas.get_width_height()
             buf = np.asarray(self._render_window.canvas.buffer_rgba())
             return buf.reshape(h, w, 4)[:, :, :3].copy()
 
-        # [Fix-P1] Figure.show() 不接受 block 参数，改用 plt.show(block=False)
         self._render_window.canvas.draw_idle()
         plt.show(block=False)
         return None

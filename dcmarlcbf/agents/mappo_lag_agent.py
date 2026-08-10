@@ -1,4 +1,4 @@
-"""MAPPO+拉格朗日松弛基线智能体"""
+"""MAPPO + Lagrangian relaxation baseline agent."""
 
 
 
@@ -65,8 +65,6 @@ class MAPPOLagrangianAgent:
         self.state_dim = env.state_dim
         self.name = "mappo_lagrangian"
 
-        # [Fix-P1] 位置维度：env.positions 列数（grid2d/warehouse/mujoco=2, uav3d=3）。
-        # 此前 evaluate() 硬编码 obs[:, :2]，UAV3D 的 z 轴被截断。
         if hasattr(env, "positions") and env.positions.shape[1] in (2, 3):
             self.pos_dim = env.positions.shape[1]
         else:
@@ -91,18 +89,12 @@ class MAPPOLagrangianAgent:
         self.dual_update_freq = config.dual_update_freq
 
         # Cost limit and scheduling
-        # [Fix-P2] 以下魔法数字为手工标定的安全课程超参：
-        #   cost_limit_initial/final：约束成本限额从宽松(0.2)线性收紧到严格(0.05)，
-        #     与主算法 dcmarlcbf 的成本限额量级一致（碰撞率量级 ~0.05-0.2）；
-        #   cost_limit_warmup=5000：训练步数，超过后限额固定在 final。
         self.cost_limit_initial = 0.2    # initial (loose) cost limit
         self.cost_limit_final = 0.05     # final (strict) cost limit
         self.cost_limit_warmup = 5000    # steps to reach final limit
         self.cost_limit = self.cost_limit_initial
 
         # PID controller state (for 'pid' strategy)
-        # [Fix-P2] PID 增益为手工标定：Kp 主导响应速度，Ki 消除稳态误差，
-        #   Kd 阻尼超调；integral 截断到 [-10, 10] 防止积分饱和（anti-windup）。
         self._pid_integral = 0.0
         self._pid_prev_error = 0.0
         self._pid_kp = 1.0      # proportional gain
@@ -110,8 +102,6 @@ class MAPPOLagrangianAgent:
         self._pid_kd = 0.1      # derivative gain
 
         # Adaptive strategy state
-        # [Fix-P2] EMA 平滑系数 0.1：violation 序列的短期趋势估计，
-        #   用于在违反上升时放大对偶步长（adaptive_eta 放大系数 5.0 见下方更新函数）。
         self._ema_violation = 0.0   # EMA of constraint violation
         self._ema_alpha = 0.1       # EMA smoothing factor
 
@@ -165,12 +155,10 @@ class MAPPOLagrangianAgent:
         costs, enabling the policy to distinguish between states with
         high vs low constraint costs.
 
-        [Fix-P1] 修复原实现的两个错误：
-          1. 基线 cost_values 用 cost_critic 对当前 states 的输出序列 V_c(s_t)，
-             替代恒 0 的零基线（零基线使 advantage 退化为原始成本信号）；
-          2. bootstrap 用 next_states 的 cost critic 输出 V_c(s_{t+1})，
-             替代原实现把当前 states 全部当作 next states 的错误
-             （原调用处还把 next_states 误传为 states）。
+        Fixes two issues of the original implementation:
+          1. Uses V_c(s_t) from the cost critic as the baseline
+             instead of a constant zero baseline;
+          2. Bootstraps with V_c(s_{t+1}) from next states.
 
         Args:
             states: (T, state_dim) global states.
@@ -347,14 +335,11 @@ class MAPPOLagrangianAgent:
         act_agents = batch["actions"].reshape(T, self.n_agents, self.act_dim)
         obs_flat = obs_agents.reshape(T * self.n_agents, self.obs_dim)
         actions_flat = act_agents.reshape(T * self.n_agents, self.act_dim)
-        # [Fix-P0] trainer 按 per-agent 存储 log_probs：(T, n_agents)，取 per-step
-        # 均值得到 (T,) 才能与 new_log_probs (T,) 计算 ratio；修复前直接
-        # reshape(-1) 得到 (T*n_agents,) 与 (T,) 的 new_log_probs 广播错误。
         old_log_probs = (
             batch["log_probs"].reshape(T, self.n_agents).mean(dim=1)
             if batch["log_probs"].numel() == T * self.n_agents
             else batch["log_probs"].reshape(T)
-        )  # (T,) per-step 均值
+        )
         rewards = batch["rewards"]   # (T, 1) summed across agents
         values = batch["values"]     # (T,) or (T, 1)
         dones = batch["dones"]       # (T, 1)
@@ -404,10 +389,6 @@ class MAPPOLagrangianAgent:
         entropy = dist.entropy().sum(dim=-1).mean()
         entropy_bonus = -self.entropy_coef * entropy
 
-        # [Fix-P1] Lagrangian 惩罚改为带策略梯度的成本 surrogate：λ * E[r(θ) * A_c]
-        # （ratio 对新策略可微）。原实现 λ * C(s) 中 C(s) 是 batch 叶子张量
-        # （requires_grad=False），backward 时对 actor 不产生任何策略梯度，惩罚
-        # 形同虚设。λ 用 detach() 使其只作系数，对偶更新仍在下方单独进行。
         constraint_cost_mean = constraint_cost_batch.mean()
         cost_surrogate = (ratio * cost_advantages.reshape(-1)).mean()
         lagrangian_penalty = self.dual_lambda.detach() * cost_surrogate
@@ -463,8 +444,6 @@ class MAPPOLagrangianAgent:
             **lag_metrics,
         }
 
-    # [Fix-P1] save/load：参考主算法 dcmarlcbf_agent.save/load，保存
-    # actor/critic/cost_critic + 优化器 + 乘子状态（dual_lambda）与 iteration。
     def save(self, path: str) -> None:
         """Save MAPPO-Lagrangian checkpoint with networks, optimisers and multiplier.
 

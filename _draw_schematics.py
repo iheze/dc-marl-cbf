@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""绘制框架与 GNN-CBF 架构示意图"""
+"""Draw the framework and GNN-CBF architecture schematics."""
 
 
 

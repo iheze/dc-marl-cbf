@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""重新生成主结果与对偶收敛图"""
+"""Regenerate the main-results and dual-convergence figures."""
 
 
 

@@ -1,4 +1,4 @@
-"""安全多智能体环境抽象基类"""
+"""Abstract base class for safe multi-agent environments."""
 
 
 
@@ -124,17 +124,16 @@ class BaseSafeEnv(ABC):
         }
 
         # ---- Reward shaping weights (overridable by subclasses) ----
-        # [Fix] 更新默认值与各子类环境实际使用的值保持一致
         self._reward_weights: Dict[str, float] = {
-            "goal": 50.0,               # 到达目标奖励
-            "completion_bonus": 100.0,   # 完成 bonus
-            "progress": 20.0,            # 进度奖励系数
-            "collision": -10.0,          # 碰撞惩罚系数
-            "time": -0.1,                # 每步时间惩罚
-            "dense_dist": 1.0,           # 密集距离奖励系数
-            "close_bonus": 5.0,          # 到达目标附近中间奖励
-            "close_threshold": 1.5,      # 目标附近距离阈值
-            "smooth": -0.001,            # 动作平滑惩罚系数
+            "goal": 50.0,
+            "completion_bonus": 100.0,
+            "progress": 20.0,
+            "collision": -10.0,
+            "time": -0.1,
+            "dense_dist": 1.0,
+            "close_bonus": 5.0,
+            "close_threshold": 1.5,
+            "smooth": -0.001,
             "constraint_violation": -5.0,
         }
 
@@ -279,8 +278,6 @@ class BaseSafeEnv(ABC):
         dist_sq = np.sum(diff ** 2, axis=-1)  # (n, n)
         np.fill_diagonal(dist_sq, np.inf)
 
-        # [Fix-F5] 改为线性距离 h_ij = ||p_i-p_j|| - d_safe，与 Agent 端保持一致
-        # 原代码用平方距离 dist_sq - d_safe^2，量纲不匹配导致约束违反量计算错误
         dist = np.sqrt(dist_sq + 1e-8)  # (n, n)
         h_ij = dist - self.safety_distance  # (n, n)
         # For each agent i, find the worst-case (most negative) h_ij
@@ -407,67 +404,58 @@ class BaseSafeEnv(ABC):
     ) -> np.ndarray:
         """Compute common multi-component shaped reward for all environments.
 
-        [Fix] 统一的奖励计算框架，包含以下组件：
-          - 目标奖励 (goal reward)
-          - 完成 bonus (completion bonus)
-          - 进度奖励 (progress reward)
-          - 碰撞惩罚 (collision penalty)
-          - 时间惩罚 (time penalty)
-          - 密集距离奖励 (dense distance reward)
-          - 目标附近中间奖励 (close bonus)
-          - 动作平滑惩罚 (smoothness penalty)
+        Unified reward framework with components:
+          - goal reward
+          - completion bonus
+          - progress reward
+          - collision penalty
+          - time penalty
+          - dense distance reward
+          - close bonus
+          - action smoothness penalty
 
-        子类环境调用此方法获取通用奖励，再添加环境特定项（如 uav3d 的
-        altitude reward，warehouse 的 shelf penalty 等）。
+        Subclass environments call this for the common reward and then
+        add environment-specific terms.
 
         Args:
-            goals: ``(n_agents, pos_dim)`` 目标位置。
-            prev_dist: ``(n_agents,)`` 上一步到目标的距离。
-            just_reached: ``(n_agents,)`` 布尔数组，本步刚到达目标。
-            collided: ``(n_agents,)`` 布尔数组，本步发生碰撞。
-            actions: ``(n_agents, act_dim)`` 当前动作。
-            max_dist: 工作空间最大距离（用于归一化密集距离奖励）。
-            prev_actions: ``(n_agents, act_dim)`` 上一步动作（用于平滑惩罚）。
+            goals: (n_agents, pos_dim) goal positions.
+            prev_dist: (n_agents,) previous distances to goals.
+            just_reached: (n_agents,) boolean array, reached goal this step.
+            collided: (n_agents,) boolean array, collided this step.
+            actions: (n_agents, act_dim) current actions.
+            max_dist: Workspace max distance (for normalising dense reward).
+            prev_actions: (n_agents, act_dim) previous actions (smoothness penalty).
 
         Returns:
-            rewards: ``(n_agents,)`` 通用奖励值。
+            rewards: (n_agents,) common reward values.
         """
         w = self._reward_weights
         n = self.n_agents
 
-        # 当前到目标距离
         dist_to_goal = np.linalg.norm(goals - self.positions, axis=-1)
         new_dist = dist_to_goal
         dist_reduction = prev_dist - new_dist
 
         rewards = np.zeros(n, dtype=np.float64)
 
-        # 1. 目标到达奖励
         rewards += w.get("goal", 50.0) * just_reached.astype(np.float64)
 
-        # 2. 完成 bonus（与目标奖励叠加，鼓励 agent 完成目标）
         if just_reached.any():
             rewards += w.get("completion_bonus", 100.0) * just_reached.astype(np.float64)
 
-        # 3. 进度奖励：到目标距离的减少量
         rewards += w.get("progress", 20.0) * dist_reduction
 
-        # 4. 碰撞惩罚
         rewards += w.get("collision", -10.0) * collided.astype(np.float64)
 
-        # 5. 时间惩罚（每步固定）
         rewards += w.get("time", -0.1)
 
-        # 6. 密集目标距离奖励：引导 agent 向目标移动
         dense_reward = -w.get("dense_dist", 1.0) * (dist_to_goal / max(max_dist, 1e-8))
         rewards += dense_reward
 
-        # 7. 到达目标附近中间奖励
         close_threshold = w.get("close_threshold", 1.5)
         close_to_goal = dist_to_goal < close_threshold
         rewards += w.get("close_bonus", 5.0) * close_to_goal.astype(np.float64) * (~just_reached).astype(np.float64)
 
-        # 8. 动作平滑惩罚
         if prev_actions is not None:
             smooth_cost = w.get("smooth", -0.001) * np.sum(
                 (actions - prev_actions) ** 2, axis=1

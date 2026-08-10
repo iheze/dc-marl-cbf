@@ -1,4 +1,4 @@
-"""CBS 路径规划基线智能体"""
+"""CBS path-planning baseline agent."""
 
 
 
@@ -100,21 +100,20 @@ class CBSAgent:
     and CBS solutions are mapped back to continuous actions for
     fair comparison with learning-based methods.
 
-    Paper reference: Section 5 (Baselines) — provides optimal solution
-    cost benchmarks (sum-of-costs, makespan) for evaluation.
+    Provides optimal solution cost benchmarks (sum-of-costs, makespan)
+    for evaluation.
 
     Args:
         env: Environment instance.
         config: TrainConfig.
         grid_size: Number of grid cells per axis for discretisation.
         timeout: Maximum planning time in seconds (CBS is exponential).
-        max_nodes: 冲突树最大扩展节点数。CBS 最坏情况指数级（如共享目标
-            场景下多 agent 收敛到同一区域），节点上限保证单次求解
-            有界（替代纯 wall-clock timeout，避免每次调用白等 timeout）。
-        max_t: A* 最大时间步（路径长度上限）。
+        max_nodes: Maximum expanded conflict-tree nodes; bounds the
+            worst-case exponential search instead of a pure wall-clock
+            timeout.
+        max_t: Maximum A* time steps (path length upper bound).
     """
 
-    # [Fix-P1] 周期性重规划间隔（步数）：CBS 求解开销大，每 25 步重规划一次
     REPLAN_INTERVAL: int = 25
 
     def __init__(
@@ -134,8 +133,6 @@ class CBSAgent:
         self.safety_distance = config.safety_distance
         self.name = "cbs"
 
-        # [Fix-P1] 位置维度：env.positions 列数（grid2d/warehouse/mujoco=2, uav3d=3）。
-        # 此前 evaluate() 硬编码 obs[:, :2]，UAV3D 的 z 轴被截断。
         if hasattr(env, "positions") and env.positions.shape[1] in (2, 3):
             self.pos_dim = env.positions.shape[1]
         else:
@@ -147,10 +144,6 @@ class CBSAgent:
         self.max_nodes = max_nodes
         self.max_t = max_t
 
-        # [Fix-P2] workspace 尺寸推断：优先取 env 实例的实际边界，
-        # 避免 config.env_config 与真实环境不一致导致 cell_size 错误
-        # （如 run_experiments.py 中 grid2d 使用 workspace_size=15.0，
-        #   而 config 的默认/其他环境 workspace_size 可能不同）。
         env_ws = getattr(self.env, 'workspace_size', None)
         cfg_ws = getattr(getattr(config, 'env_config', None), 'workspace_size', None)
         if env_ws is not None and float(env_ws) > 0:
@@ -160,13 +153,9 @@ class CBSAgent:
         else:
             self.workspace_size = 20.0
         if cfg_ws is not None and abs(float(cfg_ws) - self.workspace_size) > 1e-6:
-            print(f"[CBS] 警告: config.env_config.workspace_size={cfg_ws} "
-                  f"与 env.workspace_size={self.workspace_size} 不一致，以 env 为准。")
+            print(f"[CBS] warning: config.env_config.workspace_size={cfg_ws} "
+                  f"does not match env.workspace_size={self.workspace_size}; using env value.")
 
-        # [Fix-P3] 坐标原点自适应：mujoco_safe 使用对称 workspace [-W, W]
-        # （负坐标合法），grid2d/warehouse/uav3d 使用 [0, W]。
-        # 此前固定按 [0, W] 映射，mujoco_safe 的负坐标目标（如 (-3,-8)）
-        # 被 np.clip 裁剪到网格角点 (0,0) → 路径=起点 → 蚂蚁原地不动。
         origin = getattr(self.env, 'position_origin', None)
         if origin is not None:
             self.pos_origin = float(origin)
@@ -183,7 +172,6 @@ class CBSAgent:
         # Cache for planning results (replan only when needed)
         self._cached_paths: Dict[int, List[Tuple[int, int]]] = {}
         self._cached_step: int = -1
-        # [Fix-P1] 缓存最近一次规划时的目标，用于检测目标变化触发重规划
         self._cached_goals: List[Tuple[int, int]] = []
 
     # ──────────────────────────────────────────
@@ -477,9 +465,6 @@ class CBSAgent:
         nodes_expanded = 0
 
         while open_heap:
-            # [Fix-P2] 节点上限：CBS 最坏情况指数级（共享目标场景会爆炸），
-            # 节点上限比纯 wall-clock timeout 更能保证单次求解有界。
-            # 超限时返回已找到的最佳（冲突最少）解。
             if nodes_expanded >= self.max_nodes:
                 if best_solution is not None:
                     return best_solution, best_cost, True
@@ -632,8 +617,9 @@ class CBSAgent:
         Args:
             paths: CBS solution paths per agent.
             obs: (n_agents, obs_dim) current observations.
-            step: Current environment time step（仅为接口兼容保留，
-                路径索引由当前位置匹配得到，见 [Fix-P2]）。
+            step: Current environment time step (kept only for interface
+                compatibility; the path index is derived from the
+                current position).
 
         Returns:
             actions: (n_agents, act_dim) continuous actions.
@@ -641,11 +627,6 @@ class CBSAgent:
         n = obs.shape[0]
         actions = np.zeros((n, self.act_dim), dtype=np.float32)
 
-        # [Fix-P4] 扭矩控制环境（mujoco_safe，act_dim>3）：跳过网格路径跟随，
-        # 直接朝连续目标直线归航。原因：环境关节速度一阶滞后（时间常数 ~100 步），
-        # 而 CBS 网格路径为 5-connected L 形，每 25 步重规划方向突变，agent 转向
-        # 始终追不上（实测 0.007 rad/step），沿弧线飞离目标。mujoco_safe 无静态
-        # 障碍物，直线归航即可达目标；CBS 规划仍执行（成本指标保留）。
         if self.act_dim > 3:
             env_goals = getattr(self.env, 'goals', None)
             if env_goals is not None and env_goals.shape[1] >= 2:
@@ -658,11 +639,6 @@ class CBSAgent:
                     dist_g = np.linalg.norm(to_goal)
                     if dist_g > stop_r:
                         direction = to_goal / dist_g
-                        # [Fix-P6] 接近目标提前减速：关节动力学时间常数 ~100 步，
-                        # 全速（稳态 4.05 m/s）冲入 stop 区后刹车也要 ~100 步才生效，
-                        # 动量漂移会超出 goal_radius。dist<20 时速度线性降至 0，
-                        # 使 agent 在减速区自然停下，残余动量小、刹车可靠。
-                        # （decel 分母 6→20 为 _bench_sweep.py 扫描最佳值，到达率 0.531）
                         decel_speed = min(dist_g, 1.5) * min(1.0, dist_g / 20.0)
                         actions[i] = self._torque_actions(
                             direction,
@@ -671,11 +647,6 @@ class CBSAgent:
                             obs[i, 5] if self.obs_dim > 5 else 0.0,
                         )
                     else:
-                        # [Fix-P5] 到达停止：必须刹车抵消关节动量残留。实测
-                        # a=0 停止后 joint_vels 残留动量仍使 pos 漂移出 goal_radius，
-                        # 重新追逐时 err≈π 需 180° 转向（~150 步），500 步耗尽。
-                        # 逐关节临界阻尼刹车：tau = -0.2*jv（与 env 阻尼系数一致，
-                        # 使 jv 指数衰减到 0 而不反转）。obs[15:23]=joint_vels。
                         jv = obs[i, 15:23] if self.obs_dim >= 23 else np.zeros(8)
                         if np.any(np.abs(jv) > 0.05):
                             brake = np.clip(-0.2 * jv, -1.0, 1.0)
@@ -693,9 +664,6 @@ class CBSAgent:
             pos = obs[i, :2] if self.obs_dim >= 2 else np.zeros(2)
             current_grid = self._continuous_to_grid(pos)
 
-            # [Fix-P2] 按当前网格位置匹配路径上最近点作为 path_idx：
-            # 原实现用全局步数索引 min(step, len(path)-1)，一旦执行偏离计划
-            # （连续动力学/噪声）即失效；且已计算的 current_grid 从未被使用。
             path_idx = 0
             best_dist = float('inf')
             for k, wp in enumerate(path):
@@ -706,8 +674,6 @@ class CBSAgent:
             # Look ahead to next waypoint
             next_idx = min(path_idx + 1, len(path) - 1)
             if next_idx == path_idx:
-                # 已到路径终点：直接朝连续目标归航（网格路径只到目标单元，
-                # 单元中心可能距真实目标 >1 unit，直接归航可收尾）。
                 env_goals = getattr(self.env, 'goals', None)
                 goal_pos = None
                 if env_goals is not None and env_goals.shape[1] >= 2:
@@ -719,7 +685,6 @@ class CBSAgent:
                     if dist_g > max(goal_r * 0.5, 0.3):
                         direction = to_goal / dist_g
                         if self.act_dim > 3:
-                            # omega = obs[i,5]（torso_vel[2]，角速度），PD 阻尼项
                             actions[i] = self._torque_actions(
                                 direction, obs[i, 2] if self.obs_dim >= 3 else 0.0,
                                 min(dist_g, 1.5),
@@ -729,14 +694,9 @@ class CBSAgent:
                             actions[i, :min(2, self.act_dim)] = (
                                 direction * min(dist_g, 0.5))[:self.act_dim]
                         continue
-                # 已到达目标附近 → 停止
                 actions[i] = 0.0
                 continue
 
-            # [Fix-P3] 远眺 waypoint：网格路径为 5-connected（L 形），若只取
-            # path_idx+1，agent 每到一个网格角点就要转向 90°，连续动力学下
-            # 频繁追方向突变 → 振荡。向前取至少 LOOKAHEAD_CELLS 个 cell 外的
-            # waypoint（最多到终点），方向更平滑；已接近终点时仍取末点。
             LOOKAHEAD_CELLS = 3
             target_grid = path[min(path_idx + LOOKAHEAD_CELLS, len(path) - 1)]
             if (target_grid == path[path_idx]) or (
@@ -750,19 +710,11 @@ class CBSAgent:
             dist = np.linalg.norm(direction)
             if dist > 1e-6:
                 if self.act_dim > 3:
-                    # [Fix-P3] 扭矩控制环境（mujoco_safe，act_dim=8）：速度上限提高
-                    # （扭矩稳态速度 = fw*jv，1.0 才能覆盖 ~10 单位的workspace距离）
                     speed = min(dist, 1.5)
                 else:
                     speed = min(dist, 0.5)  # max speed for direct-velocity envs
                 direction = direction / dist
                 if self.act_dim > 3:
-                    # [Fix-P3] 扭矩控制环境（mujoco_safe，act_dim=8）：
-                    # 直接设置 actions[:, :2] 只能驱动关节 0/1，其中关节 1 不参与
-                    # 速度计算，且无法控制转向 → 蚂蚁沿初始随机朝向直行、无法到达
-                    # 目标（success_rate=0）。
-                    # 这里将期望速度分解为机身坐标系 forward/turn，反解关节力矩
-                    # （见 _torque_actions 推导）。
                     actions[i] = self._torque_actions(
                         direction, obs[i, 2] if self.obs_dim >= 3 else 0.0,
                         speed,
@@ -775,40 +727,29 @@ class CBSAgent:
 
     def _torque_actions(self, dir_vec: np.ndarray, heading: float,
                         speed: float, omega: float = 0.0) -> np.ndarray:
-        """将期望运动方向映射为扭矩控制环境的关节力矩。
+        """Map a desired motion direction to joint torques for torque-controlled envs.
 
         Args:
-            dir_vec: (2,) 期望运动方向的单位向量。
-            heading: 当前机体朝向角（弧度）。
-            speed: 期望速度大小。
-            omega: 当前机体角速度（torso_vel[2]），PD 阻尼项输入。
+            dir_vec: (2,) unit vector of the desired motion direction.
+            heading: Current body heading angle (radians).
+            speed: Desired speed magnitude.
+            omega: Current body angular velocity (torso_vel[2]), PD damping input.
 
         Returns:
-            actions: (act_dim,) 关节力矩（[-1, 1] 裁剪）。
+            actions: (act_dim,) joint torques clipped to [-1, 1].
         """
         morph_cfg = getattr(self.env, 'morph_cfg', None) or {}
-        damping = 0.2  # 与 env.step 中的阻尼系数一致
+        damping = 0.2
 
         cos_h, sin_h = np.cos(heading), np.sin(heading)
-        # signed 航向误差：dir 相对 heading 的夹角（>0 表示朝向超前于目标方向）
         err = float(np.arctan2(
             dir_vec[0] * sin_h - dir_vec[1] * cos_h,
             dir_vec[0] * cos_h + dir_vec[1] * sin_h,
         ))
-        # 前向分量：仅朝向目标时驱动（反向时只转向不倒退）
         fwd = float(dir_vec[0] * cos_h + dir_vec[1] * sin_h)
 
-        # PD 转向控制：turn_rate = tw*((jv0+jv2)-(jv4+jv6))，正 → heading 增大。
-        #   Δ = t_front - t_back；err>0（超前）→ 需 Δ<0。
-        #   PD: Δ = -(Kp*err + Kd*omega)。omega（obs[i,5]=torso_vel[2]）为角速度
-        #   阻尼项。jv 一阶滞后（时间常数 ~100 步）使命令力矩到实际 turn_rate
-        #   存在大延迟，且 delta 受 clip ±1 限制（稳态 turn_rate=0.5*delta）。
-        #   Kp 饱和加快转向；Kd 抑制 overshoot 极限环。
         Kp, Kd = 2.5, 0.8
         delta = -(Kp * err + Kd * omega)
-        # [Fix-P5] 硬门控：|err|>0.6 rad 时完全不前进（t_drive=0），先转向收敛。
-        # 此前用 max(fwd,0) 软门控，err=60° 时仍以 0.45 前进，转向同时位置大幅
-        # 位移，目标方向持续变化 → 永远追不上。先转后走可显著减少弧线飞行。
         fwd_gate = 1.0 if fwd > np.cos(0.6) else 0.0
         t_drive = 0.9 * min(speed / 1.5, 1.0) * fwd_gate
 
@@ -816,7 +757,6 @@ class CBSAgent:
         t_back = t_drive - 0.5 * delta
 
         actions = np.zeros(self.act_dim, dtype=np.float32)
-        # 对称分配：关节 0/2 前腿，关节 4/6 后腿（其余关节不参与速度计算）
         actions[0] = actions[2] = float(np.clip(t_front, -1.0, 1.0))
         actions[4] = actions[6] = float(np.clip(t_back, -1.0, 1.0))
         return actions
@@ -843,9 +783,9 @@ class CBSAgent:
         followed.
 
         Args:
-            obs: (n_agents, obs_dim) observations. 实际布局为
-                [pos_x, pos_y, vel_x, vel_y, goal_x, goal_y, ...]
-                （见 grid2d.py _get_obs），故 goal 取 obs[:, 4:6]。
+            obs: (n_agents, obs_dim) observations, layout
+                [pos_x, pos_y, vel_x, vel_y, goal_x, goal_y, ...];
+                goal is taken from obs[:, 4:6].
             neighbors: (n_agents, max_neighbors) neighbor indices.
             global_state: (state_dim,) global state.
             deterministic: Always True for CBS (no stochasticity).
@@ -857,11 +797,7 @@ class CBSAgent:
         n_agents = obs.shape[0]
 
         # Extract starts and goals from observations
-        # [Fix-P2] 目标提取改为环境自适应：grid2d/warehouse 布局
-        # [pos(2), vel(2), goal(2)]（goal 在 obs[4:6]）；mujoco_safe 布局
         # [pos(2), heading, height, torso_vel(3), joint(8+8), goal_rel(2), contact(2)]
-        # —— obs[4:6] 是 torso_vel 而非 goal，原实现目标错误导致 A*/CBS 每次超时。
-        # 优先从 env.goals 直接取绝对目标（前 2 维），避免 obs 布局猜测。
         starts: List[Tuple[int, int]] = []
         goals: List[Tuple[int, int]] = []
         env_goals = getattr(self.env, 'goals', None)
@@ -877,9 +813,6 @@ class CBSAgent:
             starts.append(self._continuous_to_grid(start_pos))
             goals.append(self._continuous_to_grid(goal_pos))
 
-        # [Fix-P1] 重规划条件：首次调用 / agent 数量变化 / 周期性重规划 /
-        # 目标变化。原实现只有前两者（_cached_step 单调递增），
-        # docstring 声称的"每 10 步重规划"从未生效。
         should_replan = (
             self._cached_step < 0
             or n_agents != len(self._cached_paths)
@@ -900,7 +833,6 @@ class CBSAgent:
                     if path is not None:
                         self._cached_paths[i] = path
             self._cached_step = 0
-            # [Fix-P1] 记录目标，用于下一轮目标变化检测
             self._cached_goals = goals
 
         # Convert discrete paths to continuous actions
@@ -934,14 +866,11 @@ class CBSAgent:
         """
         return {}
 
-    # [Fix-P1] save/load：CBS 为纯搜索算法、无网络权重，保存/恢复
-    # 路径缓存与网格离散化参数即可，使 trainer 的 checkpoint 接口
-    # 对 CBS 同样可用。
     def save(self, path: str) -> None:
         """Save CBS state (path cache and discretisation parameters).
 
-        CBS 无网络权重，这里保存路径缓存与网格参数（与 trainer 的
-        agent.save(path) 接口保持一致）。
+        CBS has no network weights; saves the path cache and grid
+        parameters to stay consistent with the trainer's save interface.
         """
         torch.save({
             "cached_paths": {
@@ -1029,7 +958,6 @@ class CBSAgent:
                     break
 
             collision_rates.append(ep_collisions / max(ep_steps, 1))
-            # 使用per-agent成功率
             if hasattr(env, 'reached_goal'):
                 individual_sr = float(np.mean(env.reached_goal))
             elif hasattr(env, 'task_complete'):
