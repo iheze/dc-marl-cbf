@@ -64,6 +64,15 @@ figures/*.pdf
 .DS_Store
 Thumbs.db
 
+# === Local scratch / review artifacts ===
+main_extracted.txt
+review_report*.md
+run_experiments.py
+run_parallel.py
+scan_results.py
+test_envs.py
+experiment_results_ablation/
+
 # === System ===
 *.tmp
 *.bak
