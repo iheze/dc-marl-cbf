@@ -51,6 +51,12 @@ metadata.json
 *.pdf
 main.pdf
 
+# === Paper source files (not in core code repo) ===
+main.tex
+references.bib
+sn-jnl.cls
+sections/
+
 # === Figures ===
 figures/*.png
 figures/*.pdf
