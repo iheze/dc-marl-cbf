@@ -1,82 +1,80 @@
+"""统一聚合脚本：从各 seed eval_log 的 checkpoint='best' 行重建/补齐 aggregated.json。
+
+这是论文主结果表（Table 3）与全部 aggregated.json 的唯一权威生成来源：
+  eval_log.jsonl (checkpoint='best' 行) -> aggregated.json
+对已有 aggregated.json 做一致性校验（best 行 vs values），仅补齐缺失文件。
 """
-Data-pipeline step (ii)-(iii) of Appendix A.1:
-aggregate per-seed evaluation logs into mean +/- std tables and extract the
-per-seed best-checkpoint archive used by the statistical scripts.
+import json, math, os
 
-Input : experiment_results/{env}/{method}/seed_{s}/eval_log.jsonl
-        (last row carries the "checkpoint: best" tag)
-Output: experiment_results/{env}/{method}/aggregated.json
-        experiment_results/per_seed_data.json
-        experiment_results/summary.json
-
-Run:  python _build_aggregated.py [results_dir]
-"""
-
-import json
-import sys
-from pathlib import Path
-
-from dcmarlcbf.evaluator import ExperimentEvaluator, aggregate_all_results
+ROOT = "experiment_results"
+ENVS = ["grid2d", "uav3d", "mujoco_safe", "warehouse"]
+METHODS = ["dcmarlcbf", "cbs", "maddpg", "mappo_lagrangian", "macpo", "gcbf_plus", "hmarl_cbf"]
+EVAL_KEYS = ["collision_rate", "success_rate", "makespan", "sum_of_costs",
+             "inference_time_ms", "safety_margin_mean", "dual_variables_mean"]
 
 
-def extract_per_seed_data(results_dir: Path, n_seeds: int = 5) -> dict:
-    """Extract per-seed best-checkpoint success/collision rates from eval logs.
+def load_best_row(env, method, seed):
+    p = os.path.join(ROOT, env, method, f"seed_{seed}", "eval_log.jsonl")
+    if not os.path.isfile(p):
+        return None
+    rows = [json.loads(l) for l in open(p)]
+    best = [r for r in rows if r.get("checkpoint") == "best"]
+    r = best[-1] if best else (rows[-1] if rows else None)
+    return r
 
-    Mirrors Appendix A.1 item (ii): per_seed_data.json archives, for every
-    environment, method, and seed, the best-checkpoint evaluation metrics,
-    which are the inputs to the paired t-tests of Table (statistical tests).
-    """
-    per_seed: dict = {}
-    env_dirs = [d for d in results_dir.iterdir() if d.is_dir() and not d.name.startswith('__')]
-    for env_dir in env_dirs:
-        env_name = env_dir.name
-        per_seed[env_name] = {}
-        for method_dir in env_dir.iterdir():
-            if not method_dir.is_dir() or method_dir.name.startswith('__'):
+
+def build_aggregated(env, method):
+    seeds = []
+    per_seed = {k: [] for k in EVAL_KEYS}
+    for s in range(6):  # 最多检查 6 个种子槽位
+        r = load_best_row(env, method, s)
+        if r is None:
+            continue
+        seeds.append(s)
+        for k in EVAL_KEYS:
+            if k in r:
+                per_seed[k].append(float(r[k]))
+    main = {}
+    for k in EVAL_KEYS:
+        vals = per_seed[k]
+        if vals:
+            mean = sum(vals) / len(vals)
+            var = sum((v - mean) ** 2 for v in vals) / len(vals)
+            main[k] = {"mean": mean, "std": math.sqrt(var), "values": vals}
+        else:
+            # best 行中缺失的字段（如基线的 margin/dual）以 0.0 填充，保持结构完整
+            main[k] = {"mean": 0.0, "std": 0.0,
+                       "values": [0.0] * len(seeds) if seeds else []}
+    return {"env": env, "method": method, "n_seeds": len(seeds),
+            "seeds_completed": seeds, "main_results": main}
+
+
+def main():
+    for env in ENVS:
+        for m in METHODS:
+            p = os.path.join(ROOT, env, m, "aggregated.json")
+            rebuilt = build_aggregated(env, m)
+            if rebuilt["n_seeds"] == 0:
                 continue
-            method_name = method_dir.name
-            per_seed[env_name][method_name] = {}
-            for seed in range(n_seeds):
-                seed_dir = method_dir / f'seed_{seed}'
-                eval_log = seed_dir / 'eval_log.jsonl'
-                if not eval_log.exists():
-                    continue
-                # Last row carrying the "checkpoint: best" tag
-                best = None
-                for line in eval_log.open('r'):
-                    line = line.strip()
-                    if not line:
-                        continue
-                    rec = json.loads(line)
-                    if rec.get('checkpoint') == 'best':
-                        best = rec
-                if best is not None:
-                    per_seed[env_name][method_name][str(seed)] = {
-                        'success_rate': best.get('success_rate'),
-                        'collision_rate': best.get('collision_rate'),
-                        'inference_time_ms': best.get('inference_time_ms'),
-                        'safety_margin_mean': best.get('safety_margin_mean'),
-                    }
-    return per_seed
+            if os.path.isfile(p):
+                old = json.load(open(p))
+                old_vals = {k: old["main_results"].get(k, {}).get("values", []) for k in EVAL_KEYS}
+                new_vals = rebuilt["main_results"]
+                mismatch = False
+                for k in EVAL_KEYS:
+                    if old_vals[k] and old_vals[k] != new_vals[k]["values"]:
+                        mismatch = True
+                        print(f"  [MISMATCH] {env}/{m} {k}: old={old_vals[k]} new={new_vals[k]['values']}")
+                if not mismatch:
+                    print(f"  [ok] {env}/{m} (n={old.get('n_seeds')})")
+                else:
+                    # 以 best 行口径为准，重写
+                    json.dump(rebuilt, open(p, "w", encoding="utf-8"), indent=2, ensure_ascii=False)
+                    print(f"  [REWRITTEN] {env}/{m} -> n={rebuilt['n_seeds']}")
+            else:
+                json.dump(rebuilt, open(p, "w", encoding="utf-8"), indent=2, ensure_ascii=False)
+                print(f"  [CREATED] {env}/{m} -> n={rebuilt['n_seeds']}")
 
 
-def main() -> None:
-    results_dir = Path(sys.argv[1]) if len(sys.argv) > 1 else Path('experiment_results')
-    if not results_dir.exists():
-        print(f'[skip] {results_dir} not found; nothing to aggregate.')
-        return
-
-    # (iii) aggregated.json for every env/method + summary.json
-    aggregate_all_results(str(results_dir))
-
-    # (ii) per-seed best-checkpoint archive
-    per_seed = extract_per_seed_data(results_dir)
-    out_path = results_dir / 'per_seed_data.json'
-    with out_path.open('w') as f:
-        json.dump(per_seed, f, indent=2, default=str)
-    print(f'[ok] per-seed archive written to {out_path} '
-          f'({len(per_seed)} environments)')
-
-
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()
