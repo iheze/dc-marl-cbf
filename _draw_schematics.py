@@ -50,12 +50,12 @@ def _box(ax, x, y, w, h, text, fc='white', ec=NPG['navy'], lw=0.9,
 
 
 def _arrow(ax, x1, y1, x2, y2, color=NPG['navy'], lw=0.9, style='-|>',
-           mutation_scale=7, connectionstyle='arc3,rad=0', zorder=2, alpha=1.0):
-    """Draw a styled arrow between two points."""
+           mutation_scale=7, zorder=2, alpha=1.0):
+    """Draw a straight arrow between two points."""
     ar = FancyArrowPatch((x1, y1), (x2, y2),
                          arrowstyle=style, mutation_scale=mutation_scale,
                          color=color, lw=lw, zorder=zorder, alpha=alpha,
-                         connectionstyle=connectionstyle,
+                         connectionstyle='arc3,rad=0',
                          shrinkA=1.5, shrinkB=1.5)
     ax.add_patch(ar)
     return ar
@@ -119,34 +119,36 @@ _arrow(ax, 24, 64, 24, 68, color=NPG['blue'], lw=0.8)
 _arrow(ax, 24, 75, 24, 80, color=NPG['blue'], lw=0.8)
 
 # Policy gradient: critic → agents (orange dashed = gradient flow)
-_arrow(ax, 10, 80, 10, 49, color=NPG['orange'], lw=0.9, style='-|>',
-       connectionstyle='arc3,rad=-0.18', alpha=0.9)
-# Make it dashed by drawing a line overlay
-ax.annotate('', xy=(10, 49), xytext=(10, 80),
+# Route: exit Critic left side → down left margin → turn right into Agent 1
+_arrow(ax, 7, 84.5, 3.5, 84.5, color=NPG['orange'], lw=0.9, style='-|>', alpha=0.9)  # Critic left edge out (longer)
+ax.plot([3.5, 3.5], [84.5, 46], color=NPG['orange'], lw=0.9, linestyle='dashed', alpha=0.9, zorder=2)  # down left margin
+ax.annotate('', xy=(7, 46), xytext=(3.5, 46),
             arrowprops=dict(arrowstyle='-|>', color=NPG['orange'], lw=0.9,
-                            connectionstyle='arc3,rad=-0.18',
-                            linestyle='dashed'), zorder=2)
-ax.text(4.5, 65, r'$\nabla_\theta$' + '\n(policy\ngradient)',
-        ha='center', va='center', fontsize=5.4, color=NPG['orange'])
+                            linestyle='dashed',
+                            connectionstyle='arc3,rad=0'), zorder=2)  # turn right into Agent 1
+ax.text(1.8, 66, r'$\nabla_\theta$' + '\n(policy\ngradient)',
+        ha='center', va='center', fontsize=4.5, color=NPG['orange'])
 
 # Dual variable arrow: critic → dual update (orange dashed gradient)
-_arrow(ax, 24, 80, 24, 18, color=NPG['orange'], lw=0.7, style='-|>',
-       connectionstyle='arc3,rad=0.2', alpha=0.8)
-# dashed overlay
-ax.annotate('', xy=(24, 18), xytext=(24, 80),
+# Route: exit Critic right side → down right margin → turn left into Dual Variable Update
+_arrow(ax, 41, 84.5, 44.5, 84.5, color=NPG['orange'], lw=0.7, style='-|>', alpha=0.8)  # Critic right edge out
+ax.plot([44.5, 44.5], [84.5, 13], color=NPG['orange'], lw=0.7, linestyle='dashed', alpha=0.8, zorder=2)  # down right margin
+ax.annotate('', xy=(41, 13), xytext=(44.5, 13),
             arrowprops=dict(arrowstyle='-|>', color=NPG['orange'], lw=0.7,
-                            connectionstyle='arc3,rad=0.2',
-                            linestyle='dashed'), zorder=2)
-ax.text(41, 52, r'$\partial L/\partial\lambda$', ha='center', va='center',
-        fontsize=5, color=NPG['orange'], rotation=90)
+                            linestyle='dashed',
+                            connectionstyle='arc3,rad=0'), zorder=2)  # turn left into Dual Update
+ax.text(46, 50, r'$\partial L/\partial\lambda$', ha='center', va='center',
+        fontsize=4.8, color=NPG['orange'], rotation=90)
 
 # λ feedback from dual update → agents (orange dashed)
-_arrow(ax, 7, 13, 4, 13, color=NPG['orange'], lw=0.6, style='-|>',
-       connectionstyle='arc3,rad=-0.3', alpha=0.7)
-ax.plot([4, 4], [13, 46], color=NPG['orange'], lw=0.6, linestyle='dashed',
-        alpha=0.7, zorder=2)
-_arrow(ax, 4, 46, 7, 46, color=NPG['orange'], lw=0.6, style='-|>', alpha=0.7)
-ax.text(2.5, 30, r'$\lambda$', ha='center', va='center', fontsize=5.5,
+# Route: exit Dual Update left side → up left margin → turn right into Agent 1
+_arrow(ax, 7, 13, 2, 13, color=NPG['orange'], lw=0.6, style='-|>', alpha=0.7)  # Dual Update left edge out
+ax.plot([2, 2], [13, 46], color=NPG['orange'], lw=0.6, linestyle='dashed', alpha=0.7, zorder=2)  # up left margin
+ax.annotate('', xy=(7, 46), xytext=(2, 46),
+            arrowprops=dict(arrowstyle='-|>', color=NPG['orange'], lw=0.6,
+                            linestyle='dashed',
+                            connectionstyle='arc3,rad=0'), zorder=2)  # turn right into Agent 1
+ax.text(1.0, 30, r'$\lambda$', ha='center', va='center', fontsize=5.5,
         color=NPG['orange'], fontweight='bold')
 
 # --- Right panel: Execution (decentralised) ---
@@ -173,31 +175,32 @@ for idx, (py, lab, act_l, obs_l) in enumerate(zip(pipe_y, agent_labels, action_l
     _arrow(ax, 80, py + 3.5, 83, py + 3.5, color=NPG['blue'], lw=0.8)
     # Safe action output (red)
     _arrow(ax, 95, py + 3.5, 98, py + 3.5, color=NPG['red'], lw=0.9)
-    ax.text(97.5, py + 5.8, act_l, fontsize=5.6,
+    ax.text(97.5, py + 3.5, act_l, fontsize=5.6,
             color=NPG['red'], ha='left', va='center', fontweight='bold')
 
 # Neighbour communication (dashed bi-directional) with label
 for a, b in [(0, 1), (1, 2)]:
     _arrow(ax, 60, pipe_y[a] + 7, 60, pipe_y[b],
            color=NPG['green'], lw=0.8, style='<->', mutation_scale=6,
-           connectionstyle='arc3,rad=0.15', alpha=0.85)
+           alpha=0.85)
 
-ax.text(58.5, 59.5, 'Neighbor\nCommunication', ha='center', va='center',
+# Neighbour communication labels — placed to the right of the green arrows
+ax.text(62.5, 59.5, 'Neighbor\nCommunication', ha='left', va='center',
         fontsize=5, color=NPG['green'], style='italic', fontweight='bold')
-ax.text(58.5, 34.5, 'Neighbor\nCommunication', ha='center', va='center',
+ax.text(62.5, 34.5, 'Neighbor\nCommunication', ha='left', va='center',
         fontsize=5, color=NPG['green'], style='italic', fontweight='bold')
 
-# CTDE label between panels
-ax.text(50.5, 52, 'CTDE', ha='center', va='center', fontsize=8,
+# CTDE label between panels — centered in gap, no overlap
+ax.text(50.2, 55, 'CTDE', ha='center', va='center', fontsize=6,
         fontweight='bold', color=NPG['navy'], rotation=90)
-ax.text(50.5, 43, '(transfer)', ha='center', va='center', fontsize=5,
+ax.text(50.2, 44, '(transfer)', ha='center', va='center', fontsize=3.8,
         color=NPG['gray'], rotation=90)
 
 # --- Legend for arrow types ---
 ax.plot([55, 60], [88, 88], color=NPG['blue'], lw=1.0, zorder=3)
-ax.text(60.5, 88, 'Forward data flow', fontsize=5, va='center', color=NPG['blue'])
+ax.text(60.5, 88, ' Forward data flow', fontsize=5, va='center', color=NPG['blue'])
 ax.plot([55, 60], [85, 85], color=NPG['orange'], lw=1.0, linestyle='dashed', zorder=3)
-ax.text(60.5, 85, 'Gradient / dual update', fontsize=5, va='center', color=NPG['orange'])
+ax.text(60.5, 85, ' Gradient / dual update', fontsize=5, va='center', color=NPG['orange'])
 
 plt.savefig(OUT / 'framework.pdf')
 plt.savefig(OUT / 'framework.png')
@@ -229,9 +232,22 @@ _box(ax, 0.5, 34, 9, 14, r'Neighbor obs' + '\n' + r'$\{o_j\}_{j\in\mathcal{N}_i}
 _box(ax, 12, 46, 9, 14, 'Input\nEmbed',
      fc='#E8EDF5', ec=NPG['navy'], fontsize=6, rounding=0.02)
 
-# Arrows: inputs → embed
-_arrow(ax, 9.5, 59, 12, 56, color=NPG['blue'], lw=0.7)
-_arrow(ax, 9.5, 41, 12, 50, color=NPG['blue'], lw=0.7)
+# Arrows: inputs → embed (converging arrows from both obs boxes into Input Embed)
+# Ego obs: right edge (9.5, 59) → right to merge point → down to Input Embed left (12, 53)
+ax.plot([9.5, 11], [59, 59], color=NPG['blue'], lw=0.7, zorder=2)
+ax.plot([11, 11], [59, 53], color=NPG['blue'], lw=0.7, zorder=2)
+ax.plot([11, 12], [53, 53], color=NPG['blue'], lw=0.7, zorder=2)
+ax.annotate('', xy=(12, 53), xytext=(11.5, 53),
+            arrowprops=dict(arrowstyle='-|>', color=NPG['blue'], lw=0.7,
+                            connectionstyle='arc3,rad=0', mutation_scale=12), zorder=2)
+
+# Neighbor obs: right edge (9.5, 41) → right to merge point → up to Input Embed left (12, 53)
+ax.plot([9.5, 11], [41, 41], color=NPG['blue'], lw=0.7, zorder=2)
+ax.plot([11, 11], [41, 53], color=NPG['blue'], lw=0.7, zorder=2)
+ax.plot([11, 12], [53, 53], color=NPG['blue'], lw=0.7, zorder=2)
+ax.annotate('', xy=(12, 53), xytext=(11.5, 53),
+            arrowprops=dict(arrowstyle='-|>', color=NPG['blue'], lw=0.7,
+                            connectionstyle='arc3,rad=0', mutation_scale=12), zorder=2)
 
 # --- Edge Feature module (above first GAT) ---
 _box(ax, 23, 76, 14, 9, r'Edge Feature' + '\n' + r'$e_{ij}=\mathrm{MLP}([\Delta p \| \Delta v])$',
@@ -252,7 +268,8 @@ for gi, gx in enumerate(gat_x):
     # attention weight α_ij output (small arrow up from each GAT)
     ax.plot([gx + 10, gx + 10], [62, 67], color=NPG['blue'], lw=0.6, zorder=3)
     ax.annotate('', xy=(gx + 10, 67), xytext=(gx + 10, 62),
-                arrowprops=dict(arrowstyle='-|>', color=NPG['blue'], lw=0.6))
+                arrowprops=dict(arrowstyle='-|>', color=NPG['blue'], lw=0.6,
+                                connectionstyle='arc3,rad=0'))
     ax.text(gx + 10, 69, r'$\alpha_{ij}^{(' + str(gi+1) + r')}$',
             ha='center', va='bottom', fontsize=5, color=NPG['blue'])
 
@@ -263,7 +280,8 @@ for gi, gx in enumerate(gat_x):
     if gi > 0:
         ax.annotate('', xy=(gx + 6.5, 62), xytext=(gx + 6.5, 76),
                     arrowprops=dict(arrowstyle='-|>', color='#D4A017', lw=0.5,
-                                    linestyle='dotted'), zorder=2)
+                                    linestyle='dotted',
+                                    connectionstyle='arc3,rad=0'), zorder=2)
 
 # Connecting arrows between GAT layers (horizontal blue forward flow)
 for gi in range(2):
@@ -287,10 +305,10 @@ _arrow(ax, 81, 55, 83, 55, color=NPG['navy'], lw=0.9)
 ax.text(87.5, 44.5, 'zero-init', ha='center', va='center', fontsize=4.8,
         color=NPG['red'], fontweight='bold', style='italic')
 
-# --- Δh_i output ---
-_box(ax, 92, 60, 5.5, 9, r'$\Delta h_i$',
+# --- Δh_i output — aligned horizontally with Output MLP ---
+_box(ax, 94, 51, 5.5, 9, r'$\Delta h_i$',
      fc='white', ec=NPG['blue'], fontsize=6, fontweight='bold', rounding=0.02)
-_arrow(ax, 87.5, 62, 92, 64, color=NPG['blue'], lw=0.8)
+_arrow(ax, 92, 55, 94, 55, color=NPG['blue'], lw=0.8)  # Output MLP → Δh_i (horizontal)
 
 # --- h_base,i (min-distance base barrier) ---
 _box(ax, 72, 18, 12, 10, r'$h_{\mathrm{base},i}$' + '\n(min-dist)',
@@ -304,13 +322,28 @@ ax.add_patch(circle)
 ax.text(91.5, 30, r'$\oplus$', ha='center', va='center', fontsize=7,
         fontweight='bold', color=NPG['red'], zorder=4)
 
-_arrow(ax, 92, 60, 91.5, 33, color=NPG['blue'], lw=0.8)     # Δh → ⊕
-_arrow(ax, 84, 23, 90, 29, color=NPG['gray'], lw=0.7)        # h_base → ⊕
+_arrow(ax, 96.5, 51, 96.5, 30, color=NPG['blue'], lw=0.8)     # Δh_i → down to y=30
+# Arrow from Δh_i path to ⊕ (horizontal left into left side of circle)
+ax.plot([96.5, 88.5], [30, 30], color=NPG['blue'], lw=0.8, zorder=2)
+ax.annotate('', xy=(88.5, 30), xytext=(89.0, 30),
+            arrowprops=dict(arrowstyle='-|>', color=NPG['blue'], lw=0.8,
+                            connectionstyle='arc3,rad=0', mutation_scale=10), zorder=2)
+# h_base → ⊕ (L-shaped: horizontal right, vertical up)
+ax.plot([84, 91.5], [23, 23], color=NPG['gray'], lw=0.7, zorder=2)
+ax.plot([91.5, 91.5], [23, 27], color=NPG['gray'], lw=0.7, zorder=2)
+ax.annotate('', xy=(91.5, 27), xytext=(91.5, 23),
+            arrowprops=dict(arrowstyle='-|>', color=NPG['gray'], lw=0.7,
+                            connectionstyle='arc3,rad=0'), zorder=2)
 
 # --- Adaptive barrier h_θ(s_i) → CBF-QP ---
 _box(ax, 72, 2, 22, 8, r'Adaptive Barrier  $h_\theta(s_i) \to$ CBF-QP',
      fc='#FBEAE8', ec=NPG['red'], fontsize=5.6, fontweight='bold', rounding=0.02)
-_arrow(ax, 91.5, 27, 86, 10, color=NPG['red'], lw=1.0)
+# ⊕ → Adaptive Barrier (L-shaped: vertical down, horizontal left)
+ax.plot([91.5, 91.5], [27, 10], color=NPG['red'], lw=1.0, zorder=2)
+ax.plot([91.5, 83], [10, 10], color=NPG['red'], lw=1.0, zorder=2)
+ax.annotate('', xy=(83, 10), xytext=(91.5, 10),
+            arrowprops=dict(arrowstyle='-|>', color=NPG['red'], lw=1.0,
+                            connectionstyle='arc3,rad=0'), zorder=2)
 
 # CBF-QP constraint label
 ax.text(50, -1, r'$h_\theta(s_i) \geq 0$  (safety constraint)',

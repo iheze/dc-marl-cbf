@@ -494,7 +494,7 @@ def plot_cbf_boundary(agent, out_path, use_mock=False):
     abs_dh = max(float(np.abs(delta_h).max()), 0.05)
     vmax_dh = round(abs_dh * 1.1, 3)
 
-    fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=(5.1, 1.85))
+    fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=(6.0, 2.0))
 
     panels = [
         (ax1, h_base, 'Nominal CBF $h_{\\mathrm{base}}$', 'a', vmin_main, vmax_main, cmap),
@@ -511,7 +511,7 @@ def plot_cbf_boundary(agent, out_path, use_mock=False):
         # h = 0 contour — bold black safety boundary
         cs = ax.contour(
             grid, grid, h, levels=[0.0], colors='black',
-            linewidths=1.5, zorder=3,
+            linewidths=1.2, zorder=3,
         )
         # Additional thin contours for context
         ax.contour(
@@ -519,33 +519,33 @@ def plot_cbf_boundary(agent, out_path, use_mock=False):
             levels=np.linspace(vmin, vmax, 7),
             colors='black', linewidths=0.2, alpha=0.3, zorder=2,
         )
-        # Fixed agent positions — black triangles
+        # Fixed agent positions — small black triangles
         ax.scatter(
-            fixed[:, 0], fixed[:, 1], c='black', s=12, zorder=4,
+            fixed[:, 0], fixed[:, 1], c='black', s=8, zorder=4,
             marker='^', edgecolors='white', linewidths=0.3,
         )
         ax.set_xlim(0, 10)
         ax.set_ylim(0, 10)
         ax.set_aspect('equal')
-        ax.set_xlabel(r'$x$ [m]', fontsize=6)
-        ax.set_title(title, fontsize=6, pad=2)
+        ax.set_xlabel(r'$x$ [m]', fontsize=5.5)
+        ax.set_title(title, fontsize=5.5, pad=2)
         # Panel label inside top-left
         ax.text(
             0.04, 0.96, label, transform=ax.transAxes,
-            fontsize=9, fontweight='bold', va='top', ha='left',
+            fontsize=8, fontweight='bold', va='top', ha='left',
         )
 
     # Only left-most panel gets y-label
-    ax1.set_ylabel(r'$y$ [m]', fontsize=6)
+    ax1.set_ylabel(r'$y$ [m]', fontsize=5.5)
     ax2.set_yticklabels([])
     ax3.set_yticklabels([])
 
-    # Shared colorbar on the right
-    cbar = fig.colorbar(im, ax=[ax1, ax2, ax3], shrink=0.88, pad=0.015, aspect=22)
-    cbar.set_label('Barrier value $h$', fontsize=6)
-    cbar.ax.tick_params(labelsize=5)
+    # Shared colorbar on the right — outside all panels
+    cbar = fig.colorbar(im, ax=[ax1, ax2, ax3], shrink=0.80, pad=0.06, aspect=18, location='right')
+    cbar.set_label('Barrier value $h$', fontsize=5.5)
+    cbar.ax.tick_params(labelsize=4.5)
 
-    fig.subplots_adjust(right=0.88, wspace=0.12)
+    fig.subplots_adjust(right=0.78, wspace=0.10)
     fig.savefig(out_path.with_suffix('.pdf'))
     fig.savefig(out_path.with_suffix('.png'))
     plt.close(fig)
@@ -565,7 +565,6 @@ def plot_attention(agent, env, data, out_path, use_mock=False):
         attn, t_crit, i_crit, n_valid, sorted_d = _mock_attention_data()
         n_layers = len(attn)
         n_heads = attn[0].shape[-1]
-        # Build a single-agent slice for uniform access
         attn_slices = [attn[l][i_crit:i_crit+1] for l in range(n_layers)]
     else:
         cbf = data['cbf_values']
@@ -613,7 +612,7 @@ def plot_attention(agent, env, data, out_path, use_mock=False):
         neigh_dists.sort(key=lambda x: x[1])
         sorted_k = [x[0] for x in neigh_dists]
         sorted_d = [x[1] for x in neigh_dists]
-        attn_slices = None  # not used in real path
+        attn_slices = None
 
     # --- Global vmax across all layers ---
     if use_mock or agent is None:
@@ -626,97 +625,136 @@ def plot_attention(agent, env, data, out_path, use_mock=False):
         )
     vmax_global = max(float(vmax_global), 0.01)
 
-    fig, axes = plt.subplots(1, n_layers, figsize=(3.6, 1.7))
-    if n_layers == 1:
-        axes = [axes]
+    # --- Compact layout: tight canvas, minimal whitespace ---
+    fig = plt.figure(figsize=(2.8, 1.15))
+
+    # Manual axes placement: [left, bottom, width, height] in figure coords
+    hm_w, hm_h = 0.20, 0.55
+    gap = 0.045  # gap between panels
+    left0 = 0.22  # more left margin for y-label
+    bottom0 = 0.22
+    axes = []
+    for li in range(n_layers):
+        ax = fig.add_axes([left0 + li * (hm_w + gap), bottom0, hm_w, hm_h])
+        axes.append(ax)
 
     panel_labels = ['a', 'b', 'c']
+    ims = []
 
     for layer_idx in range(n_layers):
         ax = axes[layer_idx]
 
         if use_mock or agent is None:
-            w = attn[layer_idx][i_crit]  # (max_neigh, n_heads)
+            w = attn[layer_idx][i_crit]
             w_valid = w[:n_valid, :]
         else:
             w = attn[layer_idx][i_crit].numpy()
             w_valid = w[sorted_k[:n_valid], :]
 
-        im = ax.imshow(
-            w_valid, aspect='auto', cmap='Reds',
-            vmin=0, vmax=vmax_global, origin='lower',
+        im = ax.pcolormesh(
+            w_valid, cmap='Reds',
+            vmin=0, vmax=vmax_global,
+            edgecolors='white', linewidth=0.3,
         )
-        ax.set_xticks(range(n_heads))
-        ax.set_xticklabels(
-            [f'h{k + 1}' for k in range(n_heads)], fontsize=5, rotation=0,
-        )
-        ax.set_yticks(range(n_valid))
-        # y-tick labels: show distance for first, middle, last; others blank
-        ylabels = [''] * n_valid
-        if n_valid > 0:
-            ylabels[0] = f'{sorted_d[0]:.1f}'
-            ylabels[-1] = f'{sorted_d[-1]:.1f}'
-        if n_valid > 2:
-            mid = n_valid // 2
-            ylabels[mid] = f'{sorted_d[mid]:.1f}'
-        ax.set_yticklabels(ylabels, fontsize=4.5)
-        ax.set_xlabel('Head', fontsize=5.5)
-        if layer_idx == 0:
-            ax.set_ylabel('Neighbor (sorted by distance)', fontsize=5.5)
-        ax.set_title(f'Layer {layer_idx + 1}', fontsize=6.5, pad=2)
+        ax.set_xlim(0, w_valid.shape[1])
+        ax.set_ylim(0, w_valid.shape[0])
+        ax.invert_yaxis()  # row 0 (nearest) at top
+        ims.append(im)
 
-        # Panel label inside top-left
+        # x-axis: head labels (centered in cells)
+        ax.set_xticks([k + 0.5 for k in range(n_heads)])
+        ax.set_xticklabels(
+            [f'h{k+1}' for k in range(n_heads)], fontsize=5,
+        )
+        ax.tick_params(axis='x', width=0.3, length=2, direction='out',
+                       pad=1)
+        ax.set_xlabel('Head', fontsize=5.5, labelpad=1)
+
+        # y-axis: integer neighbor indices 0,1,2,... (centered in cells)
+        ax.set_yticks([i + 0.5 for i in range(n_valid)])
+        ax.set_yticklabels([str(i) for i in range(n_valid)], fontsize=4.5)
+        ax.tick_params(axis='y', width=0.3, length=2, direction='out',
+                       pad=1)
+
+        # Only first panel: y-label + nearest/farthest annotations
+        if layer_idx == 0:
+            ax.set_ylabel('Neighbor index\n(sorted by distance)', fontsize=5, labelpad=2)
+            # "Nearest" / "Farthest" — placed well outside the plot area
+            fig.text(0.095, bottom0 + hm_h * 0.88, '\u2190 Nearest',
+                     fontsize=4, fontstyle='italic', color='#666666',
+                     ha='right', va='top', rotation=0)
+            fig.text(0.095, bottom0 + hm_h * 0.12, 'Farthest \u2192',
+                     fontsize=4, fontstyle='italic', color='#666666',
+                     ha='right', va='bottom', rotation=0)
+        else:
+            ax.set_yticklabels([])
+
+        # Panel title: small font above heatmap
+        ax.set_title(f'Layer {layer_idx + 1}', fontsize=6, pad=2,
+                     fontweight='normal')
+
+        # Panel label (a)(b)(c) inside top-left
         ax.text(
             0.04, 0.96, panel_labels[layer_idx], transform=ax.transAxes,
-            fontsize=9, fontweight='bold', va='top', ha='left',
+            fontsize=6.5, fontweight='bold', va='top', ha='left',
         )
 
-    # Add "Nearest" / "Farthest" annotations on the first panel's y-axis
-    if n_valid > 0:
-        axes[0].annotate(
-            'Nearest', xy=(0, 0), xytext=(-28, 0),
-            textcoords='offset points', fontsize=4.5, fontstyle='italic',
-            va='center', ha='right', color=NPG['gray'],
-        )
-        axes[0].annotate(
-            'Farthest', xy=(0, n_valid - 1), xytext=(-28, 0),
-            textcoords='offset points', fontsize=4.5, fontstyle='italic',
-            va='center', ha='right', color=NPG['gray'],
-        )
+        # Spine: 0.4pt, only left and bottom
+        for sp in ['top', 'right']:
+            ax.spines[sp].set_visible(False)
+        for sp in ['left', 'bottom']:
+            ax.spines[sp].set_linewidth(0.4)
 
-    # Colorbar outside all panels on the right
-    cbar = fig.colorbar(
-        im, ax=axes, shrink=0.82, pad=0.02, aspect=18,
-        location='right',
-    )
-    cbar.set_label(r'Attention weight $\alpha_{ij}$', fontsize=5.5)
-    cbar.ax.tick_params(labelsize=5)
+    # --- Colorbar: very narrow, right of last panel ---
+    cbar_left = left0 + n_layers * (hm_w + gap) + 0.02
+    cbar_ax = fig.add_axes([cbar_left, bottom0 + 0.04, 0.008, hm_h - 0.08])
+    cbar = fig.colorbar(ims[0], cax=cbar_ax)
+    cbar.set_label(r'Attention weight $\alpha_{ij}$', fontsize=5,
+                   rotation=90, labelpad=1.5)
+    cbar.ax.tick_params(labelsize=3.5, width=0.3, length=1.5)
+    for spine in cbar_ax.spines.values():
+        spine.set_linewidth(0.3)
 
-    # Annotation arrow on Layer 2: "Focus on nearest"
+    # --- "Focus on nearest" annotation on Layer 2 ---
     if n_layers >= 2 and n_valid >= 1:
         ax2 = axes[1]
-        # Find the head with highest attention for the nearest neighbor
         if use_mock or agent is None:
             w_l2 = attn[1][i_crit, :n_valid, :]
         else:
             w_l2 = attn[1][i_crit].numpy()
             w_l2 = w_l2[sorted_k[:n_valid], :]
-        # Identify the nearest neighbor row and its max-head column
+
+        # Find the globally max attention cell in Layer 2
         nearest_row = 0
         max_head_col = int(np.argmax(w_l2[nearest_row, :]))
+
+        # Draw a thin red rectangle around the hot cell
+        from matplotlib.patches import Rectangle
+        rect = Rectangle(
+            (max_head_col, nearest_row), 1, 1,
+            linewidth=0.5, edgecolor='#8B0000', facecolor='none',
+            zorder=10, clip_on=False,
+        )
+        ax2.add_patch(rect)
+
+        # Annotation: place text to the right of the heatmap to avoid overlap
+        # with panel label and data
+        text_x = max_head_col + 1.5  # to the right of the heatmap
+        text_y = nearest_row + 0.5   # same row as highlighted cell
         ax2.annotate(
-            'Focus on nearest',
-            xy=(max_head_col, nearest_row),
-            xytext=(max_head_col + 1.2, min(n_valid - 1, nearest_row + 3)),
-            fontsize=5, fontweight='bold', color=NPG['red'],
+            'Focus on\nnearest',
+            xy=(max_head_col + 0.5, nearest_row + 0.5),
+            xytext=(text_x, text_y),
+            fontsize=4, fontweight='bold', color='#8B0000',
+            ha='left', va='center',
+            clip_on=False, zorder=10,
             arrowprops=dict(
-                arrowstyle='->', color=NPG['red'], lw=0.7,
-                connectionstyle='arc3,rad=0.3',
+                arrowstyle='->', color='#8B0000', lw=0.6,
+                shrinkA=2, shrinkB=2,
+                mutation_scale=5,
             ),
-            zorder=10,
         )
 
-    fig.subplots_adjust(right=0.82, wspace=0.15)
     fig.savefig(out_path.with_suffix('.pdf'))
     fig.savefig(out_path.with_suffix('.png'))
     plt.close(fig)

@@ -297,15 +297,16 @@ ax.plot(x, rate_ref, color='#8491B4', linewidth=0.6, linestyle=':',
         alpha=0.7, label=r'$O(\log K/\sqrt{K})$', zorder=3)
 ax.set_xlabel('Training iteration ($\\times 10^3$)')
 ax.set_ylabel('Mean dual variable $\\bar{\\lambda}$')
-ax.legend(frameon=False, handlelength=1.4, loc='upper right',
-          fontsize=5.2, borderpad=0.3, ncol=1)
+ax.legend(frameon=False, handlelength=1.4,
+          loc='upper center', bbox_to_anchor=(0.5, 1.00),
+          fontsize=5.2, borderpad=0.3, ncol=4)
 ax.set_xticks(np.arange(0, 6, 1))
 ax.grid(axis='y', alpha=0.2, lw=0.3, zorder=0)
 ax.set_axisbelow(True)
-ax.text(0.02, 0.97, 'a', transform=ax.transAxes, fontsize=8,
-        fontweight='bold', va='top', ha='left')
 ax.text(0.98, 0.03, 'n=5 seeds', transform=ax.transAxes, fontsize=5.2,
         va='bottom', ha='right', color='#767676')
+
+fig.subplots_adjust(top=0.88)
 
 plt.savefig(od / 'dual_convergence.pdf')
 plt.savefig(od / 'dual_convergence.png')
