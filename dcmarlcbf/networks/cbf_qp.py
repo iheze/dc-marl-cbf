@@ -1,17 +1,7 @@
-"""
-Control Barrier Function Quadratic Programme solver.
+"""CBF-QP 安全滤波解析求解器"""
 
-Implements the single-constraint CBF-QP (eq:cbf_qp in method.tex):
-    a_i* = argmin  ||a_i - a_i^nom||^2_{P_i}
-           s.t.    Lf_h + Lg_h * a_i >= -alpha(h(s))
 
-For the single-constraint QP, uses analytical (closed-form) solution with O(1)
-complexity per agent（无 OSQP 数值求解路径，保持解析解，避免额外依赖）。
 
-Reference: Theorem 1 (Forward Invariance) and Theorem 2 (Bounded Practical
-Safety) in theory.tex; the neighbour-control gap of the current-motion filter
-is absorbed into the bound gamma (Remark implementation-gap).
-"""
 from __future__ import annotations
 
 import torch

@@ -1,20 +1,7 @@
-"""
-Environment package for DC-MARL-CBF.
+"""环境模块导出"""
 
-Exports all safe multi-agent environments and supporting classes:
 
-- ``BaseSafeEnv``            — abstract base class (Gymnasium-compatible)
-- ``Box``                    — lightweight Box space
-- ``Grid2DEnv``              — 2D Grid Navigation (primary benchmark)
-- ``SafeMultiAgentAntEnv``   — simplified safe MuJoCo-style locomotion
-- ``MultiUAV3DEnv``          — 3D multi-UAV cooperative navigation
-- ``WarehouseEnv``           — grid-based warehouse logistics
-- ``WarehouseLayout``        — warehouse layout generator
-- ``TaskAllocator``          — task allocation strategies
-- ``QuadrotorDynamics``      — 6-DOF quadrotor dynamics model
-- ``CommunicationModel``     — distance-limited communication model
-- ``SimulatedContactDynamics`` — spring-damper contact model
-"""
+
 
 from .base_env import BaseSafeEnv, Box
 from .grid2d import Grid2DEnv

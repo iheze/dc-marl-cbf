@@ -1,27 +1,7 @@
-"""
-MAPPO Actor-Critic networks for DC-MARL-CBF.
+"""MAPPO 演员-评论家网络"""
 
-Provides:
-  - ``MAPPOActor``  – stochastic Gaussian policy with tanh squashing
-  - ``MAPPOCritic`` – centralised value function with value normalisation
 
-These implement the actor-critic backbone used in the MAPPO algorithm
-within the DC-MARL-CBF framework (Section 4.2-4.3 of the paper).
 
-Key features:
-  - Orthogonal initialisation (gain=√2 for hidden, gain=0.01 for output)
-  - Optional observation / value normalisation via RunningMeanStd
-  - Tanh squashing for bounded action spaces with log_prob correction
-  - Entropy computation for exploration bonus
-  - Optional GNN encoder for neighbor-aware policies
-  - Value clipping for stable training
-
-References:
-  - Section 4.2: MAPPO actor-critic architecture
-  - Section 4.3: CBF-QP integration with learned policies
-  - Huang et al. (2021): The MAPPO paper
-  - Haarnoja et al. (2018): SAC tanh squashing
-"""
 from __future__ import annotations
 
 import math

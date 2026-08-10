@@ -1,12 +1,7 @@
-"""
-2D Grid Navigation environment for DC-MARL-CBF.
+"""2D 栅格导航环境"""
 
-Agents navigate in a 2D workspace with circular obstacles.
-Supports single-integrator, unicycle, and double-integrator dynamics models.
-Features multiple obstacle patterns, dynamic obstacles, multi-component
-rewards, matplotlib rendering, kappa-hop neighbor graphs, and curriculum
-learning via a difficulty parameter.
-"""
+
+
 
 import numpy as np
 from typing import Optional, Tuple, Dict, Any, List

@@ -1,15 +1,7 @@
-"""
-Agent implementations for DC-MARL-CBF.
+"""智能体模块导出"""
 
-Provides:
-  - ``DCMARLCBFAgent`` — our full method (GNN-CBF + MAPPO + dual decomposition)
-  - ``CBSAgent`` — Conflict-Based Search (centralised planner)
-  - ``MADDPGAgent`` — Multi-Agent DDPG (no safety)
-  - ``MAPPOLagrangianAgent`` — MAPPO + Lagrangian relaxation
-  - ``MACPOAgent`` — Multi-Agent CPO (simplified)
-  - ``GCBFPlusAgent`` — Graph CBF + learned dynamics
-  - ``HMARLCBFAgent`` — Hierarchical MARL + CBF safety filter
-"""
+
+
 
 from .dcmarlcbf_agent import DCMARLCBFAgent
 from .cbs_agent import CBSAgent

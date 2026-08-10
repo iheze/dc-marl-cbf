@@ -1,4 +1,7 @@
-"""收集所有实验真实数据，输出统一汇总（best checkpoint 口径）。"""
+"""收集实验结果并输出统一汇总"""
+
+
+
 import json, os
 
 ROOT = "experiment_results"

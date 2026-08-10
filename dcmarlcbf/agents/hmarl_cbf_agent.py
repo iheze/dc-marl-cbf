@@ -1,34 +1,7 @@
-"""
-HMARL-CBF (Hierarchical MARL + CBF) baseline agent.
+"""HMARL-CBF 分层基线智能体"""
 
-Two-level hierarchical architecture for safe multi-agent coordination:
-  - High-level policy (every H steps): generates sub-goals for each agent
-  - Low-level policy (every step): tracks sub-goals + CBF-QP safety filter
 
-The hierarchy enables temporal abstraction — the high-level policy
-plans at a coarser timescale while the low-level controller ensures
-reactive safety through CBF-QP filtering.
 
-Architecture details:
-  High-level:
-    - Input: abstracted local observation (downsampled)
-    - Network: 2-layer MLP (hidden=256)
-    - Output: sub-goal distribution (Gaussian over goal space)
-    - Temporal abstraction: updates sub-goal every H=10 steps
-
-  Low-level:
-    - Input: local observation + current sub-goal
-    - Network: 3-layer MLP (hidden=128)
-    - Output: continuous action
-    - Safety: CBF-QP filter with hand-crafted CBF
-
-Paper reference: Section 5 (Baselines) — hierarchical approach
-without learned CBF or dual decomposition.
-
-Reference:
-    Ding, Y., et al. (2023). Hierarchical MARL for safe multi-agent
-    coordination with Control Barrier Functions.
-"""
 from __future__ import annotations
 
 import time

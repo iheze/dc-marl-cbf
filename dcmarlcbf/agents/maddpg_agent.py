@@ -1,28 +1,7 @@
-"""
-MADDPG baseline agent.
+"""MADDPG 基线智能体"""
 
-Multi-Agent Deep Deterministic Policy Gradient (MADDPG).
-Centralised critic + decentralised actors, no safety constraints.
 
-Key enhancements over basic implementation:
-  - Ornstein-Uhlenbeck (OU) noise process for temporally-correlated exploration
-  - Full experience replay buffer with uniform sampling
-  - Gradient clipping for training stability
-  - Warmup phase with random action collection
-  - Polyak averaging (soft target updates)
-  - Per-agent actor networks with shared centralised critic
 
-MADDPG uses the "centralised training, decentralised execution" paradigm:
-  - During training: critic has access to all agents' obs and actions
-  - During execution: each actor only needs its own observation
-
-Paper reference: Section 5 (Baselines) — standard multi-agent RL
-without safety constraints (no CBF-QP filter).
-
-Reference:
-    Lowe, R., et al. (2017). Multi-agent actor-critic for mixed
-    cooperative-competitive environments. NeurIPS 2017.
-"""
 from __future__ import annotations
 
 import time

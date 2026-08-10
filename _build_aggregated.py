@@ -1,9 +1,7 @@
-"""统一聚合脚本：从各 seed eval_log 的 checkpoint='best' 行重建/补齐 aggregated.json。
+"""聚合各 seed 评估日志生成 aggregated.json"""
 
-这是论文主结果表（Table 3）与全部 aggregated.json 的唯一权威生成来源：
-  eval_log.jsonl (checkpoint='best' 行) -> aggregated.json
-对已有 aggregated.json 做一致性校验（best 行 vs values），仅补齐缺失文件。
-"""
+
+
 import json, math, os
 
 ROOT = "experiment_results"

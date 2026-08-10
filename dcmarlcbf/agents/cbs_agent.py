@@ -1,20 +1,7 @@
-"""
-CBS (Conflict-Based Search) baseline agent.
+"""CBS 路径规划基线智能体"""
 
-Complete two-level CBS implementation for multi-agent pathfinding (MAPF).
 
-CBS is an optimal MAPF solver (Sharon et al., 2015):
-  - Low level: A* single-agent path planning with constraints
-  - High level: Conflict Tree search and constraint generation
 
-In the DC-MARL-CBF paper, CBS serves as a baseline providing optimal
-(or best-found under timeout) solutions for comparison.
-
-Reference:
-    Sharon, G., Stern, R., Felner, A., & Sturtevant, N. (2015).
-    Conflict-based search for optimal multi-agent pathfinding.
-    Artificial Intelligence, 219, 40-66.
-"""
 from __future__ import annotations
 
 import time

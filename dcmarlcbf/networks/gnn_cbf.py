@@ -1,21 +1,7 @@
-"""
-Adaptive GNN-based Control Barrier Function.
+"""自适应 GNN 控制障碍函数"""
 
-Implements Eq.(10)–(13) in method.tex:
-  - L-layer graph attention network (no PyTorch Geometric dependency)
-  - Input: local obs o_i, neighbor obs {o_j}, relative pos/vel
-  - Output: scalar correction Δh_i added to h_base
 
-Architecture:
-  Edge features: e_ij = MLP([Δp_ij ‖ Δv_ij])                          (Eq.9)
-  Attention:     α_ij = softmax_j( MLP([q_i ‖ k_j ‖ e_ij]) )           (Eq.10)
-  Aggregation:   h_i' = LayerNorm(h_i + Σ_j α_ij · h_j)               (Eq.11)
-  Output:        Δh_i = MLP_out(h_i^(L))                               (Eq.12)
-  CBF:           h_θ = h_base + Δh_i                                   (Eq.13)
 
-Additional features:
-  - Attention weight extraction for visualisation
-"""
 from __future__ import annotations
 
 import torch

@@ -1,10 +1,7 @@
-"""
-Base safe multi-agent environment abstract base class.
+"""安全多智能体环境抽象基类"""
 
-All environments in the DC-MARL-CBF framework inherit from BaseSafeEnv,
-which defines a unified interface for safe multi-agent reinforcement learning
-compatible with the Gymnasium API.
-"""
+
+
 
 import numpy as np
 from abc import ABC, abstractmethod

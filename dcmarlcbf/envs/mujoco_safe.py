@@ -1,20 +1,7 @@
-"""
-Simplified Safe Multi-Agent MuJoCo-style environment for DC-MARL-CBF.
+"""简化 MuJoCo 风格多智能体安全环境"""
 
-No MuJoCo engine required — uses simplified 2D/3D dynamics that approximate
-the behaviour of standard MuJoCo environments.  Multiple agents must
-cooperatively navigate toward goals while maintaining pairwise safety
-distances.
 
-Features:
-    - SimulatedContactDynamics: spring-damper contact, Coulomb friction
-    - Multiple morphologies: halfcheetah_2, ant_4, walker_2, swimmer_3
-    - Safety constraints: pairwise distance, joint limits, velocity, contact force
-    - Cooperative rewards: synchronisation, formation, velocity matching
 
-Observation per agent: 27-dim (matches MuJoCo Ant-v4).
-Action per agent:      8-dim  (joint torques, matches MuJoCo Ant-v4).
-"""
 
 import numpy as np
 from typing import Optional, Tuple, Dict, Any, List

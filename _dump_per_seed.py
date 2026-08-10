@@ -1,6 +1,7 @@
-"""Dump per-seed best-checkpoint success_rate / collision_rate (authoritative source).
-Writes experiment_results/per_seed_data.json (single source for the supplementary).
-"""
+"""导出各 seed 最佳检查点评估指标"""
+
+
+
 import json, os
 
 ROOT = "experiment_results"

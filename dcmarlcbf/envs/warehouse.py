@@ -1,22 +1,7 @@
-"""
-Warehouse environment for DC-MARL-CBF.
+"""仓库取送货导航环境"""
 
-Grid-based warehouse layout with corridors, intersections, and
-pickup/delivery stations.  20-200 agents navigate the warehouse
-to complete delivery tasks while avoiding collisions in narrow
-corridors.
 
-Features:
-    - WarehouseLayout class: small/medium/large/custom layouts
-    - TaskAllocator class: random/nearest/auction task assignment
-    - Acceleration/deceleration dynamics with load influence
-    - Corridor head-on collision detection and intersection priority
-    - Matplotlib top-down rendering
 
-Observation per agent: 4 + 2 + max_neighbors * 4
-    [pos(2), vel(2), task_target(2), neighbor_rel(max_neighbors * 4)]
-Action per agent: 2D velocity [vx, vy].
-"""
 
 import numpy as np
 from typing import Optional, Tuple, Dict, Any, List

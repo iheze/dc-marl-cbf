@@ -1,8 +1,7 @@
-"""
-实验结果评估器。
-从JSONL日志中聚合多种子结果，计算均值±标准差。
-输出aggregated.json供图表脚本使用。
-"""
+"""实验评估与指标汇总"""
+
+
+
 
 import json
 import os

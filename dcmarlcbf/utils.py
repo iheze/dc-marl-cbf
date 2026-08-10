@@ -1,19 +1,7 @@
-"""
-Utility functions and classes for DC-MARL-CBF training.
+"""训练工具函数（GAE、缓冲区、标准化等）"""
 
-Provides:
-  - ``compute_gae`` – Generalised Advantage Estimation (Schulman et al.)
-  - ``compute_advantages`` – normalised advantage computation
-  - ``ReplayBuffer`` – transition storage and sampling
-  - ``RunningMeanStd`` – online observation / value normalisation
-  - ``MiniBatchGenerator`` – PPO mini-batch sampling
-  - ``ConstraintCostTracker`` – EMA constraint cost tracking
-  - ``ActionScaler`` – action space rescaling
-  - ``orthogonal_init`` – MAPPO-standard orthogonal initialisation
-  - ``get_lr_scheduler`` – learning rate schedule factory
-  - ``safe_log`` – numerically safe logarithm
-  - Miscellaneous helpers
-"""
+
+
 from __future__ import annotations
 
 import math

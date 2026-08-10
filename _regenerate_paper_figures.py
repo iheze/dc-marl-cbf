@@ -1,10 +1,8 @@
 # -*- coding: utf-8 -*-
-"""
-Regenerate ONLY the two figures that must be consistent with the paper tables:
-  1) figures/main_results.pdf  — real collision rate & success rate per environment
-  2) figures/dual_convergence.pdf — real dual-variable trajectory from train logs
-All data is read from experiment_results/ (no hardcoded numbers).
-"""
+"""重新生成主结果与对偶收敛图"""
+
+
+
 import numpy as np
 import matplotlib
 matplotlib.use('Agg')

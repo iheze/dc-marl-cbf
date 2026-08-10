@@ -1,21 +1,7 @@
-"""
-DC-MARL-CBF agent: GNN-CBF + MAPPO + Dual Decomposition.
+"""DC-MARL-CBF 智能体（GNN-CBF + MAPPO + 对偶分解）"""
 
-Implements the full DC-MARL-CBF algorithm from the paper:
-  1. GNN-CBF learns adaptive barrier functions via graph message passing (Eq.10-13)
-  2. MAPPO actor-critic with centralised critic (Section 4.2)
-  3. CBF-QP projects nominal actions to safe actions (Eq.15-16)
-  4. Dual decomposition enforces safety constraints via per-agent Lagrange
-     multipliers with diminishing step sizes (Eq.17-19)
 
-Key enhancements over baseline:
-  - Correct Lie derivative computation via torch.autograd (not hardcoded)
-  - Per-agent dual variables λ_i with diminishing step size η_k = η_0/√(k+1)
-  - Constraint advantage Ĉ_i via GAE for the cost value network
-  - Full CBF loss with neighbor data, margin loss, and smoothness regularisation
-  - Neighbor observation storage and retrieval in rollout transitions
-  - Complete update loop aligned with Algorithm 1 in the paper
-"""
+
 from __future__ import annotations
 
 import time

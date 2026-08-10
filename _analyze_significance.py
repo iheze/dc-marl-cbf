@@ -1,16 +1,7 @@
-"""统计显著性分析 + 论文 LaTeX 表格生成（可复现）。
+"""显著性统计分析与 LaTeX 表格生成"""
 
-主结果：experiment_results/{env}/{method}/aggregated.json（5 seeds，best 口径）
-消融：experiment_results_ablation/{env}/dcmarlcbf/aggregated.json（CBF off，5 seeds）
-配对数据：各 seed eval_log 的 checkpoint='best' 行。
 
-注意：主表与消融均采用"同 seed 配对 t 检验"（与论文附录 Table 5 一致），
-不使用独立样本 t 检验。与 _paired_stats.py 输出完全一致。
 
-输出：
-  experiment_results/analysis.txt   统计结果
-  experiment_results/tables_latex.tex  LaTeX 表格
-"""
 import json
 import math
 import os

@@ -1,20 +1,7 @@
-"""
-Centralised hyperparameter configuration for DC-MARL-CBF.
+"""训练与环境的超参数配置"""
 
-Aligns with Table 2 in the paper.  Provides:
-  - ``TrainConfig`` dataclass with all hyperparameters
-  - ``EnvConfig`` dataclass for per-environment settings
-  - ``parse_args()`` for CLI overrides
-  - ``config_from_args()`` convenience constructor
 
-Key references to the paper:
-  - Table 2: main hyperparameters and default values
-  - Section 3.3: dual decomposition parameters (dual_dim, step size schedule)
-  - Section 4.1: GNN architecture (gnn_layers, attention_heads, neighbor_type)
-  - Section 4.2: MAPPO parameters (ppo_epochs, mini_batch_size, entropy_coef)
-  - Section 4.3: CBF loss (cbf_loss_weight, annealing)
-  - Section 5.1: early stopping and learning rate schedules
-"""
+
 from __future__ import annotations
 
 import argparse

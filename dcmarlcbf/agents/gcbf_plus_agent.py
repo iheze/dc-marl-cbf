@@ -1,32 +1,7 @@
-"""
-GCBF+ (Graph CBF Plus) baseline agent.
+"""GCBF+ 基线智能体"""
 
-Complete Graph CBF implementation with learned dynamics model.
 
-Key differences from DC-MARL-CBF:
-  - No dual decomposition (global CBF, not per-agent)
-  - Uses learned dynamics model f_θ(s, a) instead of true dynamics
-  - No adaptive CBF correction mechanism
-  - Simpler policy update (vanilla PPO, not dual-decomposed)
 
-Architecture:
-  1. LearnedDynamics: neural network approximating s_{t+1} = f_θ(s_t, a_t)
-     with residual connections and physics-informed regularization
-  2. GraphCBF: GNN encoding the global agent interaction graph,
-     outputting a global safety scalar h(s)
-  3. CBF-QP: uses learned dynamics to compute Lie derivatives
-     and filter actions for safety
-
-The learned dynamics model enables model-based safety verification
-without requiring access to the true system dynamics.
-
-Paper reference: Section 5 (Baselines) — graph CBF without dual
-decomposition or adaptive correction.
-
-Reference:
-    Wang, X., et al. (2023). Graph CBF for multi-agent safety
-    with learned dynamics models.
-"""
 from __future__ import annotations
 
 import time

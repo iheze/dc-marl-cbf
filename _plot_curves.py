@@ -1,14 +1,7 @@
-"""绘制训练曲线图：success_rate / collision_rate vs iteration（多 seeds mean ± std band）。
+"""绘制训练曲线（成功率/碰撞率 vs 迭代次数）"""
 
-输入：experiment_results/{env}/{method}/seed_{i}/eval_log.jsonl
-输出：
-  experiment_results/figures/{env}_{metric}.png     （单环境单指标，默认）
-  figures/training_curves.pdf/.png                  （附录 2x3 组合网格图，期刊用矢量 PDF）
 
-用法：
-    python _plot_curves.py                          # 默认 4 env
-    python _plot_curves.py --env grid2d uav3d       # 指定 env
-"""
+
 import argparse
 import json
 import os

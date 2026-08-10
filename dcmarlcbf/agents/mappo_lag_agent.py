@@ -1,30 +1,7 @@
-"""
-MAPPO + Lagrangian Relaxation baseline agent.
+"""MAPPO+拉格朗日松弛基线智能体"""
 
-Uses MAPPO with Lagrangian dual ascent for soft constraint enforcement.
-Unlike DC-MARL-CBF, there is no CBF-QP safety filter — safety is
-enforced purely through the reward penalty:
-    r_safe = r - λ * c(s)
-where λ is the Lagrangian multiplier and c(s) is the constraint cost.
 
-Key enhancements:
-  - Constraint-specific advantage: independent V_c(s) for cost estimation
-  - Multiple Lagrangian update strategies: standard, adaptive, PID
-  - Cost limit scheduling: gradual tightening from loose to strict
-  - Detailed gradient tracking and convergence monitoring
 
-The Lagrangian approach converts the constrained problem:
-    max E[Σ γ^t r_t]  s.t.  E[Σ γ^t c_t] <= d
-into the unconstrained dual:
-    min_λ max_θ E[Σ γ^t (r_t - λ c_t)] + λ d
-
-Paper reference: Section 5 (Baselines) — Lagrangian relaxation
-without CBF safety filter.
-
-Reference:
-    Ray, A., Achiam, J., & Amodei, D. (2019). Benchmarking
-    Safe Exploration in Deep Reinforcement Learning.
-"""
 from __future__ import annotations
 
 import time

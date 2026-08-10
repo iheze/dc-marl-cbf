@@ -1,19 +1,8 @@
 # -*- coding: utf-8 -*-
-"""Generate the 3 data-driven figures for Section 6.6 by rolling out the
-trained DC-MARL-CBF policy on a 20-agent Grid2D scenario.
+"""基于真实数据绘制轨迹、安全边界与注意力图"""
 
-Outputs (PDF + PNG, Nature style, consistent with _draw_schematics.py):
-  figures/trajectories.pdf  — 20-agent trajectory with CBF-QP activation
-  figures/cbf_boundary.pdf  — nominal / GNN correction / adaptive CBF (3 panels)
-  figures/attention.pdf     — GNN attention weights across 3 layers
 
-Data source: best-checkpoint (experiment_results/grid2d/dcmarlcbf/seed_0/best.pt),
-evaluated deterministically. The GNN-CBF / actor / critic are parameter-shared
-across agents, so a checkpoint trained with 4 agents transfers to 20 agents.
 
-If the checkpoint or dcmarlcbf package is unavailable, mock data is used so
-the figures can still be generated for layout / style review.
-"""
 import sys
 from pathlib import Path
 

@@ -1,10 +1,8 @@
 # -*- coding: utf-8 -*-
-"""Redraw the two architecture schematics (framework, gnn_cbf) in Nature style.
+"""绘制框架与 GNN-CBF 架构示意图"""
 
-These are pure schematic diagrams (no experimental data) drawn entirely with
-matplotlib patches, so they stay vector, editable (pdf.fonttype=42), and
-visually consistent with the data-driven figures.
-"""
+
+
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt

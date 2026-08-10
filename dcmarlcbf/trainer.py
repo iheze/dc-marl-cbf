@@ -1,24 +1,7 @@
-"""
-Trainer for DC-MARL-CBF.
+"""DC-MARL-CBF 训练主循环"""
 
-Orchestrates the complete training loop aligned with Algorithm 1:
-  1. Collect rollout data via environment interaction (multi-step)
-  2. Update observation / reward normalisers
-  3. Compute GAE advantages for reward and constraint cost
-  4. Multi-epoch PPO update with mini-batch sampling
-  5. Update dual variables with diminishing step size
-  6. Evaluate periodically with detailed safety metrics
-  7. Early stopping based on validation metrics
-  8. Multi-seed training support for statistical significance
-  9. Log metrics in JSONL format for downstream analysis
 
-Key enhancements:
-  - Observation / reward normalisation via RunningMeanStd
-  - Multi-epoch PPO with MiniBatchGenerator
-  - Early stopping with configurable patience
-  - Multi-seed training loop with result aggregation
-  - Detailed evaluation metrics (safety margin, constraint violation rate, etc.)
-"""
+
 from __future__ import annotations
 
 import os

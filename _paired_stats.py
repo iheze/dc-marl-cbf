@@ -1,12 +1,7 @@
-"""生成真实配对 t 检验统计（dcmarlcbf vs 各基线，同 seed 配对）。
+"""生成 DC-MARL-CBF 与基线的配对 t 检验统计"""
 
-基于各 seed eval_log 的 checkpoint='best' 行，success_rate / collision_rate。
-输出：
-  experiment_results/stats_paired.txt   LaTeX 表格文本
-  experiment_results/paired_t_stats.json 结构化统计（逐种子数据 + t/p/Δ）
 
-这是论文附录 Table 5 的唯一权威统计来源。
-"""
+
 import json, math, os
 
 ROOT = "experiment_results"

@@ -1,21 +1,7 @@
-"""
-Multi-UAV 3D Cooperative Navigation environment for DC-MARL-CBF.
+"""多无人机 3D 协同导航环境"""
 
-UAVs navigate in a 3D workspace with static and dynamic obstacles.
-Each UAV uses a 6-DOF quadrotor dynamics model with gravity compensation,
-aerodynamic drag, ground effect, wind disturbance, and motor delay.
 
-Features:
-    - QuadrotorDynamics class: realistic 6-DOF model
-    - 3D obstacles: static spheres, dynamic movers, no-fly zones
-    - Communication model: distance-limited, delay, packet loss
-    - Multi-component reward: goal + altitude + energy + smooth + collision
-    - Matplotlib 3D scatter rendering
 
-Observation per agent: 6 + 3 + max_neighbors * 6
-    [pos(3), vel(3), goal(3), neighbor_rel_state(max_neighbors * 6)]
-Action per agent: 3D velocity [vx, vy, vz] or thrust commands.
-"""
 
 import numpy as np
 from typing import Optional, Tuple, Dict, Any, List

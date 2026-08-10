@@ -1,27 +1,7 @@
-"""
-MACPO (Multi-Agent Constrained Policy Optimisation) baseline agent.
+"""MACPO 约束优化基线智能体"""
 
-Complete CPO implementation with second-order optimisation:
-  - Conjugate gradient method for FIM^{-1}g (avoids explicit inversion)
-  - Trust-region constraint: KL(pi_old || pi_new) <= delta
-  - Constraint projection when safety constraints are violated
-  - Backtracking line search for monotonic improvement
 
-CPO core idea (Achiam et al., 2017):
-  maximise  g^T (theta_new - theta_old)        (policy gradient)
-  s.t.      0.5 (theta_new - theta_old)^T F (theta_new - theta_old) <= delta
-            b^T (theta_new - theta_old) + c <= 0  (constraint)
 
-  where F is the Fisher information matrix, g is the policy gradient,
-  b is the constraint gradient, c is the current constraint violation.
-
-Reference:
-    Achiam, J., Holder, D., Harb, R., & Abbeel, P. (2017).
-    Constrained policy optimization. ICML 2017.
-
-Paper reference: Section 5 (Baselines) — trust-region constrained RL
-without CBF-QP safety filter.
-"""
 from __future__ import annotations
 
 import time
