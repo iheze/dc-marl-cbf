@@ -57,8 +57,10 @@ NPG = {
     'teal':   '#91D1C2', 'purple': '#7E6148',
 }
 
-ROOT = "experiment_results"
-FIG_DIR = "figures"
+_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+_ROOT_DIR = os.path.dirname(_SCRIPT_DIR)
+ROOT = os.path.join(_ROOT_DIR, "experiment_results")
+FIG_DIR = os.path.join(_SCRIPT_DIR, "figures")
 # (环境, 该环境种子数)：grid2d/uav3d 为 5 seeds，warehouse 为 3 seeds
 ENVS = [("grid2d", 5), ("uav3d", 5), ("warehouse", 3)]
 ENV_LABEL = {"grid2d": "2D Grid (4 agents)", "uav3d": "UAV 3D (3 UAVs)",

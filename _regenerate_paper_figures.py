@@ -49,8 +49,8 @@ NPG = {
     'teal':   '#91D1C2', 'purple': '#7E6148',
 }
 
-od = Path(r'C:\Users\Administrator\Documents\QoderCN\2026-07-21\chat-1\paper\figures')
-RD = Path(r'C:\Users\Administrator\Documents\QoderCN\2026-07-21\chat-1\paper\experiment_results')
+od = Path(__file__).resolve().parent / 'figures'
+RD = Path(__file__).resolve().parent.parent / 'experiment_results'
 
 ENVS = [('grid2d', '2D Grid (4 agents)'),
         ('uav3d', 'UAV 3D (3 UAVs)'),

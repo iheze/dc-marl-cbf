@@ -76,7 +76,7 @@ NPG = {
 }
 
 OUT = PAPER_DIR / 'figures'
-CKPT = PAPER_DIR / 'experiment_results' / 'grid2d' / 'dcmarlcbf' / 'seed_0' / 'best.pt'
+CKPT = PAPER_DIR.parent / 'experiment_results' / 'grid2d' / 'dcmarlcbf' / 'seed_0' / 'best.pt'
 
 
 # =============================================================================
