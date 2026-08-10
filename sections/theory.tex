@@ -1,0 +1,430 @@
+% !TeX root = ../main.tex
+% theory.tex — Section 5: Theoretical Analysis
+% Dependencies: amsthm, amssymb, amsmath (should be loaded in main.tex)
+
+\section{Theoretical Analysis}
+\label{sec:theory}
+
+We now state the theoretical guarantees of the proposed DC-MARL-CBF framework. Throughout, we distinguish two levels of guarantee that mirror the two-layer design of Section~\ref{sec:method}:
+\begin{enumerate}[label=(\roman*)]
+  \item \textbf{Nominal guarantee.} For the \emph{nominal} continuous-time dynamics $\dot{s}_i = f_i(s_i) + g_i(s_i)\,a_i$ and under explicit idealising assumptions (exact dynamics model, zero CBF-QP slack, continuous time, and a CBF that satisfies the barrier condition on every reachable state), Theorem~\ref{thm:safety} establishes forward invariance of the pairwise safe sets.
+  \item \textbf{Practical guarantee.} For the \emph{actual} discrete-time system, which is subject to CBF-QP slack, the deadlock-resolution relaxation, discretisation error, and bounded model error, Theorem~\ref{thm:practical-safety} bounds the residual violation by an explicit function of all four error sources.
+\end{enumerate}
+We state each guarantee together with its precise scope and limitations rather than a single unconditional claim.
+
+We use the following notation. The adaptive barrier of agent $i$ is the
+min-aggregated scalar
+\begin{equation}\label{eq:def-adaptive-barrier}
+  h_{\theta,i}(s) \;=\; \min_{j \in \cN_i} \norm{p_i - p_j} - d_{\text{safe}} + \Delta h_i,
+\end{equation}
+built from the linear min-distance base barrier and the per-agent GNN
+correction (Section~\ref{sec:method}, Eq.~\eqref{eq:adaptive_cbf}). The
+safe set of agent $i$ is
+\begin{equation}\label{eq:pairwise-safe-set}
+  \cC_i \;=\; \left\{ s \in \R^n : h_{\theta,i}(s) \geq 0 \right\},
+\end{equation}
+and because $h_{\theta,i}$ is the minimum of the pairwise barriers
+$h_{\theta,ij}(s) = \norm{p_i - p_j} - d_{\text{safe}} + \Delta h_i$ over
+$j \in \cN_i$, the condition $h_{\theta,i} \geq 0$ implies
+$h_{\theta,ij} \geq 0$ for \emph{every} neighbour $j$ (the minimum is the
+smallest of the pairwise values). The pair attaining the minimum at a state $s$,
+$j^\star(s) = \arg\min_{j \in \cN_i} \norm{p_i - p_j}$, is called the
+\emph{activating} pair. We adopt the linear extended class-$\cK_\infty$
+function $\alpha(r) = k\,r$ with $k = 0.5$ (Section~\ref{sec:method},
+Eq.~\eqref{eq:alpha-hat}), which satisfies $\alpha(r) > 0$ for $r > 0$,
+$\alpha(0) = 0$, and $\alpha(r) < 0$ for $r < 0$; the implemented piecewise
+decay $\hat\alpha$ of Eq.~\eqref{eq:alpha-hat} (Section~\ref{sec:method})
+agrees with $\alpha$ on $[0, h_{\text{cap}}]$ and is strictly more
+conservative for $r < 0$.
+
+\subsection{Assumptions}
+\label{subsec:assumptions}
+
+The following assumption collects the regularity and locality conditions used throughout this section. Because the barrier $h_{\theta,i}$ depends on the activating neighbour's state $s_{j^\star}$, its time derivative contains a term driven by that neighbour's motion, which agent $i$ does not control; the assumption bounds this term so that it can be treated in a worst-case manner (Section~\ref{sec:method}, Eq.~\eqref{eq:neighbour-upper-bound}).
+
+\begin{assumption}[Neighbour Motion and Regularity]
+\label{asm:neighbour-bound}
+Let $D \subset \R^n$ be the compact state domain of interest.
+\begin{enumerate}[label=(\alph*)]
+  \item \emph{Bounded motion.} There exist constants $v_{\max}, \bar{v}_{\max} > 0$ such that every agent $j$ satisfies $\norm{v_j} \leq v_{\max}$ and $\norm{\dot{s}_j} = \norm{f_j(s_j) + g_j(s_j)\,a_j} \leq \bar{v}_{\max}$ for all $s \in D$ and all admissible controls $a_j \in \cU_j$.
+  \item \emph{Lipschitz regularity of the learned correction.} On $D$, the correction $\Delta h_i$ produced by the GNN is Lipschitz in the neighbour state with constant $L_\theta$, i.e.\ $\norm{\partial \Delta h_i / \partial s_j} \leq L_\theta$ for every neighbour $j$. Since $D$ is compact and the network weights are bounded after each parameter update, $L_\theta$ is finite and can be evaluated by backward passes; it depends on the current parameters $\theta$.
+  \item \emph{Locality of hazards.} The communication radius satisfies $r_{\text{comm}} \geq d_{\text{safe}} + \bar{v}_{\max}\,\Delta t$, so that any agent that could enter the danger region $\{j : \norm{p_i - p_j} \leq d_{\text{safe}}\}$ of agent $i$ within one sampling period is guaranteed to belong to its communication neighbourhood $\cN_i$.
+\end{enumerate}
+\end{assumption}
+
+\begin{remark}
+Condition~\ref{asm:neighbour-bound}(b) holds for the architecture of Section~\ref{sec:method}: attention weights, linear maps, LayerNorm, and ReLU-activated MLPs are all Lipschitz on a compact domain for bounded parameters, and the composition of Lipschitz maps is Lipschitz. The constant $L_\theta$ is, however, not a priori bounded during training; we treat it as a per-iteration quantity and use it to define the worst-case bound $\bar{b}_{ij}(s)$ below. If $L_\theta$ grows large, the bound (and hence the practical-safety margin of Theorem~\ref{thm:practical-safety}) degrades accordingly, which motivates the smoothness regulariser in the CBF loss~\eqref{eq:cbf_loss}.
+\end{remark}
+
+\begin{assumption}[Safe Controllability]
+\label{asm:safe-ctrl}
+For every agent $i$, every activating boundary state $s \in \partial\cC_i$, and every neighbour $j \in \cN_i$, there exists a control $u_i \in \cU_i$ such that the conservative per-agent condition~\eqref{eq:adaptive_cbf_condition} holds, i.e.
+\begin{equation}
+  \frac{\partial h_{\theta,i}}{\partial s_i}
+  \bigl[f_i(s_i) + g_i(s_i)\,u_i\bigr]
+  \;\geq\; -\alpha\!\left(h_{\theta,i}(s)\right) + \bar{b}_{ij}(s).
+\end{equation}
+This is a controllability condition: at the boundary of the safe set, agent $i$ retains enough control authority to compensate for both the barrier decay and the worst-case motion of the activating neighbour. It is satisfied generically when the control authority $\frac{\partial h_{\theta,i}}{\partial s_i} g_i(s_i)$ is nonzero at the boundary (cf.\ Remark~\ref{rem:regularity}).
+\end{assumption}
+
+\subsection{Safety Guarantee}
+\label{subsec:safety}
+
+\begin{theorem}[Forward Invariance of the Safe Set (Nominal Guarantee)]
+\label{thm:safety}
+Consider the nominal continuous-time dynamics $\dot{s}_i = f_i(s_i) + g_i(s_i)\,a_i$. Under Assumptions~\ref{asm:neighbour-bound} and~\ref{asm:safe-ctrl}, and provided that the \emph{worst-case-absorbed} condition~\eqref{eq:adaptive_cbf_condition} is enforced by the CBF-QP with zero slack for all $i$ and all $t \geq 0$ (an idealising premise of the nominal analysis; the implemented current-motion filter is treated in Theorem~\ref{thm:practical-safety} and Remark~\ref{rem:implementation-gap}), the per-agent safe sets~\eqref{eq:pairwise-safe-set} are forward invariant:
+\begin{equation}\label{eq:forward-invariance}
+  s(0) \in \cC_i \;\implies\; s(t) \in \cC_i,\quad \forall\, t \geq 0,\; \forall\, i.
+\end{equation}
+\end{theorem}
+
+\begin{proof}
+We proceed in four steps.
+
+\textbf{Step 1: The closed-loop barrier condition for the activating pair.}
+Fix an agent $i$. On the open set where the activating pair $j^\star(s)$ is
+unique, $h_{\theta,i}(s) = \norm{p_i - p_{j^\star}} - d_{\text{safe}} + \Delta h_i$
+and, by the pairwise derivative decomposition~\eqref{eq:pairwise-derivative},
+\begin{equation}\label{eq:own-term}
+  \dot{h}_{\theta,i}(s)
+  = \frac{\partial h_{\theta,i}}{\partial s_i}
+    \bigl[f_i(s_i) + g_i(s_i)\,a_i^\star\bigr]
+  + \frac{\partial h_{\theta,i}}{\partial s_{j^\star}}
+    \bigl[f_{j^\star}(s_{j^\star}) + g_{j^\star}(s_{j^\star})\,a_{j^\star}\bigr].
+\end{equation}
+Under Assumption~\ref{asm:neighbour-bound}(a,b), the uncontrolled neighbour term
+is bounded below by the worst-case bound~\eqref{eq:neighbour-upper-bound}:
+\begin{equation}\label{eq:neighbour-term}
+  \frac{\partial h_{\theta,i}}{\partial s_{j^\star}}
+    \bigl[f_{j^\star}(s_{j^\star}) + g_{j^\star}(s_{j^\star})\,a_{j^\star}\bigr]
+  \;\geq\; -\bar{b}_{ij}(s).
+\end{equation}
+Summing~\eqref{eq:own-term} and~\eqref{eq:neighbour-term} and using the
+worst-case-absorbed condition~\eqref{eq:adaptive_cbf_condition} yields the
+closed-loop barrier condition
+\begin{equation}\label{eq:closed-loop-cbf}
+  \dot{h}_{\theta,i}(s) \;\geq\; -\alpha\!\left(h_{\theta,i}(s)\right).
+\end{equation}
+This is the key step: unlike a formulation that constrains only the
+own-dynamics term, \eqref{eq:closed-loop-cbf} accounts for the coupling through
+the activating neighbour's motion by absorbing $\bar{b}_{ij}(s)$ into a
+conservative own-control requirement.
+
+\textbf{Step 2: Lyapunov-like argument.}
+Define $V(t) = \max\{0,\, -h_{\theta,i}(s(t))\}$. When $h_{\theta,i} \geq 0$,
+$V(t) = 0$ is trivially non-increasing. When $h_{\theta,i} < 0$, \eqref{eq:closed-loop-cbf} gives
+\begin{equation}
+  \dot{V}(t) = -\dot{h}_{\theta,i} \;\leq\; \alpha\bigl(h_{\theta,i}\bigr)
+  = \alpha\bigl(-V(t)\bigr) = -k\,V(t) < 0,
+\end{equation}
+where the penultimate equality uses the linear form $\alpha(r) = kr$. Hence $V$ decays exponentially whenever positive.
+
+\textbf{Step 3: Min-barrier regularity and comparison lemma.}
+The min-aggregated barrier is piecewise smooth: its derivative switches when the
+activating pair changes, i.e., on the zero-measure set where two neighbours are
+equidistant. Away from these instants \eqref{eq:closed-loop-cbf} holds, and at a
+switching instant $t_k$ the barrier value is continuous and its right derivative
+equals the derivative of the newly activating branch, which again satisfies
+\eqref{eq:closed-loop-cbf} by Step~1. The comparison lemma~\citep{Khalil2002}
+applied on each smooth segment therefore yields $h_{\theta,i}(s(t)) \geq \beta\bigl(h_{\theta,i}(s(0)), t\bigr)$ for a class-$\cK\cL$ function $\beta$ determined by $\alpha$. Since $h_{\theta,i}(s(0)) \geq 0$ by assumption and $\beta(r, t) \geq 0$ for $r \geq 0$, each safe set $\cC_i$ is forward invariant. By the min-aggregation property, $h_{\theta,i} \geq 0$ also implies every pairwise barrier $h_{\theta,ij} \geq 0$, i.e., all pairwise safe sets are forward invariant as well.
+
+\textbf{Step 4: Scope of the guarantee with respect to the learned CBF.}
+The argument above presumes that \eqref{eq:closed-loop-cbf} holds at every reachable state. The CBF condition is enforced pointwise by the QP only at the states actually visited, and the validity of $h_{\theta,i}$ on unvisited states is a generalisation question:
+\begin{itemize}
+  \item \emph{Regularity of the hypothesis class.} For fixed parameters $\theta$, $h_{\theta,i}$ is Lipschitz on the compact domain $D$ (Assumption~\ref{asm:neighbour-bound}(b)). By standard uniform-convergence bounds for Lipschitz function classes~\citep{shalevshwartz2014understanding}, if the number of training samples exceeds $\cO\!\bigl(\frac{1}{\epsilon^2}\bigl(\dim(\theta)\log\frac{1}{\epsilon} + \log\frac{1}{\eta_{\text{fail}}}\bigr)\bigr)$, then with probability at least $1 - \eta_{\text{fail}}$ the empirical violation of the CBF condition~\eqref{eq:adaptive_cbf_condition} on the training distribution bounds its violation on the state distribution by $\epsilon$. We therefore \emph{do not} claim that the learned CBF certifies all of $D$; Theorem~\ref{thm:safety} holds conditional on the CBF condition holding on reachable states.
+  \item \emph{Failure mode.} If the learned CBF violates the barrier condition on some reachable state (generalisation gap, or parameters during early training), the nominal guarantee does not apply at that state. The consequence is a bounded, rather than unbounded, violation: since $h_{\theta,i}$ is Lipschitz and the violation enters through $\dot{h}_{\theta,i}$, the accumulated violation over one step is bounded by a quantity of the order of the violation magnitude. This degradation is quantified explicitly by Theorem~\ref{thm:practical-safety}. Neither Step~1 nor Step~2 requires the parameters $\theta$ to have converged; they hold for any fixed $\theta$ for which the barrier condition holds on reachable states.
+\end{itemize}
+This completes the proof.
+\end{proof}
+
+\begin{remark}[Implementation Gap: Neighbour-Control Residual]
+\label{rem:implementation-gap}
+The implemented CBF-QP~\eqref{eq:cbf_qp} enforces the \emph{current-motion}
+condition $L_f h_{\theta,i} + L_g h_{\theta,i}\,a_i \geq -\hat\alpha(h_{\theta,i})$,
+where $L_f h_{\theta,i}$ absorbs the activating neighbour's \emph{instantaneous}
+drift (its current velocity) but not the conservative margin $\bar{b}_{ij}(s)$ of
+the nominal condition~\eqref{eq:adaptive_cbf_condition}. The difference is
+precisely the activating neighbour's \emph{control} contribution
+$\Lambda_i(s) = \frac{\partial h_{\theta,i}}{\partial s_{j^\star}} g_{j^\star}(s_{j^\star})\,a_{j^\star}$.
+Two observations bound it. First, for the linear min-distance barrier the
+position gradient is a unit vector and the action enters the dynamics through
+the velocity channel, so the residual is bounded by
+$\bar{b}_{\text{res}} \;=\; \sup_{s \in D} \left\lVert
+\frac{\partial h_\theta}{\partial s_{j^\star}}
+g_{j^\star}(s_{j^\star})\,a_{j^\star} \right\rVert
+\;\leq\; \bigl(1 + L_\theta\bigr)\,u_{\max}$:
+the unit-gradient component contributes at most $u_{\max}$ (the bound on the
+control magnitude) and the learned-correction component at most
+$\norm{\partial \Delta h_i/\partial v_{j^\star}}\,u_{\max} \leq L_\theta\,u_{\max}$.
+Hence the residual is a constant of order $u_{\max}$ rather than a term that
+grows with the inter-agent distance. Second, the smoothness regulariser in the
+CBF loss~\eqref{eq:cbf_loss}
+keeps $L_\theta$ small on the training distribution. The residual is therefore
+quantified and absorbed by Theorem~\ref{thm:practical-safety} (the term
+$\bar{b}_{\text{res}}/k$ in $\gamma$); it does not invalidate the nominal
+guarantee of Theorem~\ref{thm:safety}, which is explicitly scoped to the
+worst-case-absorbed condition.
+\end{remark}
+
+\begin{remark}[Conservatism of the Worst-Case Bound]
+\label{rem:conservatism}
+The bound $\bar{b}_{ij}(s) = v_{\max} + L_\theta\,\bar{v}_{\max}$ (Eq.~\eqref{eq:neighbour-upper-bound}) is exact when the activating neighbour is at its worst-case motion; in all other configurations it makes the per-agent condition more demanding than necessary and hence shrinks the feasible action set of the CBF-QP. Three mechanisms mitigate this conservatism in practice. First, the learned correction $\Delta h_i$ can reshape the barrier so that, on the data distribution, the gradient term $\partial h_\theta / \partial s_{j^\star}$ is small where neighbours rarely move fast. Second, the CBF-QP enforces a single min-aggregated constraint per agent (Section~\ref{sec:method}), and the slack $\delta_i$ absorbs residual conflicts without violating the bounded-violation bound of Theorem~\ref{thm:practical-safety}. Third, the smoothness regulariser in the CBF loss~\eqref{eq:cbf_loss} keeps $L_\theta$ small. In our experiments the CBF-QP is solved with $\delta_i = 0$ on the vast majority of steps.
+\end{remark}
+
+\begin{theorem}[Bounded Practical Safety (Actual Discrete-Time System)]
+\label{thm:practical-safety}
+Under Assumptions~\ref{asm:neighbour-bound} and~\ref{asm:safe-ctrl}, suppose the closed loop is implemented in discrete time with sampling period $\Delta t$ via Euler integration, the CBF-QP slack satisfies $\delta_i \leq \delta_{\max}$, the deadlock-resolution relaxation of Theorem~\ref{thm:deadlock} relaxes constraints by at most $\Delta_{\text{relax}}$, the activating neighbour's control contribution not absorbed by the current-motion filter is bounded by $\bar{b}_{\text{res}}$ (Remark~\ref{rem:implementation-gap}; for the linear min-distance barrier $\bar{b}_{\text{res}} \leq (1+L_\theta)\,u_{\max}$), and the true dynamics differ from the nominal model by $\norm{\Delta f(s)} \leq \epsilon_f$ and $\norm{\Delta g(s)} \leq \epsilon_g$ on $D$. Then for every pair $(i, j)$, $j \in \cN_i$, and every time step $t$,
+\begin{equation}\label{eq:practical-safety-bound}
+  h_\theta\!\bigl(s_i(t), s_j(t)\bigr) \;\geq\; -\gamma,
+  \qquad
+  \gamma \;=\; \frac{\delta_{\max} + \Delta_{\text{relax}} + \bar{b}_{\text{res}} + L_h\!\left(\epsilon_f + u_{\max}\,\epsilon_g\right)}{k}
+  \;+\; \frac{C_h}{2k}\,\Delta t,
+\end{equation}
+where $L_h := \sup_{s \in D}\max_{j \in \cN_i} \norm{\nabla_s h_\theta(s_i, s_j)}$, $u_{\max}$ bounds the control magnitude, and $C_h$ bounds the second time derivative of $h_\theta$ along closed-loop trajectories on $D$. In particular, $\gamma \to 0$ as $\delta_{\max}, \Delta_{\text{relax}}, \epsilon_f, \epsilon_g, \Delta t \to 0$; for the implemented current-motion filter the term $\bar{b}_{\text{res}}/k$ quantifies precisely the neighbour-control gap that the nominal guarantee of Theorem~\ref{thm:safety} assumes to be absorbed by the worst-case-absorbed condition (Remark~\ref{rem:implementation-gap}).
+\end{theorem}
+
+\begin{proof}
+We bound each error source separately and then combine them.
+
+\textbf{Slack and neighbour-control residual.}
+The implemented filter~\eqref{eq:cbf_qp} certifies the current-motion condition
+$L_f h_\theta + L_g h_\theta\,a_i \geq -\hat\alpha(h_\theta) - \delta_i$ with
+$\delta_i \leq \delta_{\max}$, where $L_f h_\theta$ absorbs the activating
+neighbour's drift but not its control contribution. Combining this with the
+decomposition~\eqref{eq:own-term} and the bound on the neighbour's control
+contribution (Remark~\ref{rem:implementation-gap}) gives the perturbed
+closed-loop condition
+\begin{equation}
+  \dot{h}_\theta \;\geq\; -k\,h_\theta - \delta_i - \bar{b}_{\text{res}}
+  \;\geq\; -k\,h_\theta - \delta_{\max} - \bar{b}_{\text{res}}.
+\end{equation}
+By the comparison lemma, $h_\theta(t) \geq h_\theta(0)\,e^{-kt} - \frac{\delta_{\max} + \bar{b}_{\text{res}}}{k}\bigl(1 - e^{-kt}\bigr) \geq -\frac{\delta_{\max} + \bar{b}_{\text{res}}}{k}$.
+
+\textbf{Deadlock relaxation.} During deadlock resolution, the yielding agent's constraint is relaxed by $\Delta_{\text{relax}}$ (Eq.~\eqref{eq:deadlock-relax}), which enters exactly like an additional slack and contributes $\Delta_{\text{relax}}/k$ to the violation bound.
+
+\textbf{Model error.} Let the true dynamics be $\dot{s}_i = \bigl(f_i + \Delta f_i\bigr)(s_i) + \bigl(g_i + \Delta g_i\bigr)(s_i)\,a_i$. The QP certifies the derivative under the nominal model; the discrepancy between the certified and the true derivative is bounded by
+\begin{equation}
+  \bigl| \dot{h}_\theta^{\text{true}} - \dot{h}_\theta^{\text{nominal}} \bigr|
+  \;\leq\; L_h\left(\epsilon_f + u_{\max}\,\epsilon_g\right),
+\end{equation}
+which contributes $L_h(\epsilon_f + u_{\max}\epsilon_g)/k$ to the bound.
+
+\textbf{Discretisation.} Euler integration with step $\Delta t$ truncates the continuous-time trajectory by at most $\frac{C_h}{2}\Delta t^2$ per step. The discrete-time recursion $h_{t+1} \geq (1 - k\,\Delta t)\,h_t - \Delta t\,(\delta_{\max} + \bar{b}_{\text{res}}) - \frac{C_h}{2}\Delta t^2$ (for $k\Delta t < 1$) has the invariant violation bound
+$\frac{\delta_{\max} + \bar{b}_{\text{res}}}{k} + \frac{C_h}{2k}\Delta t$ for the pure discretisation contribution.
+
+Combining the four contributions yields~\eqref{eq:practical-safety-bound}. The terms enter additively because each error source perturbs the same scalar inequality $\dot{h}_\theta \geq -k h_\theta - b$ with a non-negative extra term. This completes the proof.
+\end{proof}
+
+\begin{remark}[Discrete-Time Implementation and the Reported $\Delta t$]
+\label{rem:discrete-time}
+Theorem~\ref{thm:practical-safety} replaces the informal $\cO(\Delta t^2)$ statement of an earlier draft with an explicit bound: for the linear class-$\cK_\infty$ function $\alpha(r) = kr$, the discretisation contributes $\frac{C_h}{2k}\Delta t$ to the violation margin. In all experiments we use $k = 0.5$ and sampling periods $\Delta t = 0.1$\,s (Grid2D) and $\Delta t = 0.2$\,s (UAV~3D and Warehouse), so $k\,\Delta t \in \{0.05, 0.1\}$, well below the stability threshold $1$. The bound~\eqref{eq:practical-safety-bound} is conservative by design; the empirical collision rates reported in Section~\ref{sec:experiments} are consistent with it, since violations require $h_\theta < 0$ while physical collisions require the inter-agent distance to fall below the body radii, which corresponds to substantially more negative values of $h_\theta$.
+\end{remark}
+
+\subsection{Feasibility and Deadlock Freedom}
+\label{subsec:feasibility}
+
+\begin{theorem}[Feasibility of the Distributed QP]
+\label{thm:feasibility}
+For every agent $i$ and every state $s \in D$, the CBF-QP~\eqref{eq:cbf_qp} on the min-aggregated barrier~\eqref{eq:def-adaptive-barrier} with the slack variable $\delta_i \geq 0$ is feasible: for any nominal action $a_i^{\text{nom}}$, there exists a slack value $\delta_i \in [0, \delta_{\max}]$ such that the single per-agent constraint holds. Feasibility with $\delta_i = 0$ is \emph{not} guaranteed; when the worst-case requirement conflicts with the nominal action, the optimal solution uses $\delta_i > 0$, and the induced violation is bounded by Theorem~\ref{thm:practical-safety}.
+\end{theorem}
+
+\begin{proof}
+Fix $a_i = a_i^{\text{nom}}$ and define the constraint gap of the min-aggregated barrier with respect to its activating pair $j^\star$:
+\begin{equation}
+  \psi_i(s) \;=\; \frac{\partial h_\theta}{\partial s_i}
+  \bigl[f_i(s_i) + g_i(s_i)\,a_i^{\text{nom}}\bigr]
+  + \alpha\!\left(h_\theta(s_i)\right) - \bar{b}_{ij^\star}(s),
+\end{equation}
+where $\bar{b}_{ij^\star}(s) = v_{\max} + L_\theta\,\bar{v}_{\max}$ is the worst-case bound~\eqref{eq:neighbour-upper-bound} of the activating pair. Setting $\delta_i = \max(0, -\psi_i(s)) \geq 0$ satisfies the constraint by construction, since it reads $\psi_i(s) + \delta_i \geq 0$. Because $D$ is compact and all terms in $\psi_i$ are continuous (hence bounded), the required slack is bounded by a constant $\delta_{\max} < \infty$. The QP therefore always admits a feasible point, and the optimal solution is well defined.
+
+The unrelaxed case $\delta_i = 0$ is feasible if and only if the nominal action already satisfies the conservative condition~\eqref{eq:adaptive_cbf_condition}; this can fail when the worst-case margin $\bar{b}_{ij^\star}(s)$ exceeds the control authority available to agent $i$ (e.g., in dense configurations). In that case $\delta_i > 0$, and the slack-induced violation of the barrier condition is exactly the first term of the bound~\eqref{eq:practical-safety-bound}. This completes the proof.
+\end{proof}
+
+\begin{remark}[Regularity Conditions]
+\label{rem:regularity}
+Assumption~\ref{asm:safe-ctrl} may fail at degenerate configurations where the control authority $\frac{\partial h_\theta}{\partial s_i} g_i(s_i)$ vanishes. In such configurations the QP relies on the slack $\delta_i$; by Theorem~\ref{thm:feasibility} and Theorem~\ref{thm:practical-safety}, feasibility is retained and the violation remains bounded by~\eqref{eq:practical-safety-bound} rather than unbounded. This is the precise sense in which the slack is a fallback: it preserves well-posedness and bounded safety without claiming forward invariance at the degenerate state.
+\end{remark}
+
+\begin{theorem}[Deadlock Freedom]
+\label{thm:deadlock}
+Under the per-agent dual decomposition with the CBF-QP safety filter and the priority-based deadlock-resolution mechanism described below, the multi-agent system is deadlock-free: during execution, no subset of agents $\cS \subseteq \cN$ remains permanently blocked with $a_i^\star = 0$ for all $i \in \cS$. During the resolution, the yielding agent's constraint is relaxed by at most $\Delta_{\text{relax}}$, so its violation is bounded by Theorem~\ref{thm:practical-safety}.
+\end{theorem}
+
+\begin{proof}
+We distinguish the training and execution phases, in which deadlocks are resolved by different mechanisms.
+
+\textbf{Phase 1: Training phase.}
+During training, exploration noise is injected: $a_i = \pi_{\theta_i}(o_i) + \sigma\,\epsilon_i$, $\epsilon_i \sim \cN(0, I)$, and the dual variables are updated after every $K_{\text{dual}} = 5$ policy updates by projected gradient ascent~\eqref{eq:dual_update}. If a subset $\cS$ is stuck with $a_i^\star \approx 0$, then (i)~the constraint cost $c_i(s)$ of the stuck agents remains strictly positive, so their dual variables $\lambda_i$ grow monotonically, increasing the penalty in the policy gradient~\eqref{eq:policy_gradient} and pushing the nominal action away from the constraint boundary; and (ii)~the stochastic exploration continually perturbs the nominal actions. Both effects act together to produce a nonzero feasible control for at least one agent of $\cS$ within finitely many updates. This argument is specific to training, where $\lambda_i$ is updated.
+
+\textbf{Phase 2: Execution phase.}
+At deployment the policy is deterministic and the dual variables are \emph{fixed} (they are not updated during execution), so no $\lambda$-growth argument applies. Instead, deadlock is resolved by a fixed priority ordering $\prec$ over agents (e.g., by task deadline). When the CBF-QP detects a deadlock (all $a_i^\star = 0$ for $i \in \cS$), the lowest-priority agent $j^\star = \arg\min_{\prec} \cS$ yields: it solves the relaxed QP with constraint
+\begin{equation}\label{eq:deadlock-relax}
+  \frac{\partial h_\theta}{\partial s_{j^\star}}\bigl[f_{j^\star} + g_{j^\star}\,a_{j^\star}\bigr] + \delta_{j^\star}
+  \;\geq\; -\alpha\!\left(h_\theta\right) + \bar{b}_{ij}(s) - \Delta_{\text{relax}},
+\end{equation}
+where $\Delta_{\text{relax}} > 0$ is a fixed relaxation margin chosen small enough that the relaxed constraint still maintains positive physical separation (Remark~\ref{rem:near-zero-collision}). With this relaxation, the yielding agent's QP admits a solution with nonzero $a_{j^\star}^\star$, so $j^\star$ moves. Because the priority ordering is strict and total, each deadlock event removes at least the lowest-priority agent from $\cS$; after at most $|\cS| \leq N$ such events every agent of $\cS$ has yielded at least once, and the configuration has changed. Persistent deadlock would require infinitely many events with an empty set of yielding agents, which contradicts the strict ordering; hence deadlock is resolved in at most $N$ steps.
+
+\textbf{Safety during resolution.} Non-yielding agents keep the unrelaxed constraint with $\delta_i = 0$ where feasible, so their guarantee is the nominal one of Theorem~\ref{thm:safety}. The yielding agent's relaxed constraint contributes at most $\Delta_{\text{relax}}/k$ to its violation, which is absorbed by the second term of~\eqref{eq:practical-safety-bound}. This completes the proof.
+\end{proof}
+
+\begin{remark}[Deadlock-Resolution Delay and Priority Fairness]
+\label{rem:deadlock-delay}
+The fixed-priority yielding mechanism of Theorem~\ref{thm:deadlock} resolves
+deadlocks in at most $|\cS| \leq N$ steps, but this worst-case bound implies
+that a low-priority agent may incur a cumulative delay of up to
+$N \cdot \Delta_{\text{yield}}$ per deadlock event, where $\Delta_{\text{yield}}$
+is the duration of the yielding phase. In dense configurations with frequent
+deadlocks, low-priority agents may experience systematic task completion
+delays. In our experiments, the observed makespan overhead per deadlock event
+is at most 3 time steps ($0.3$--$0.6$\,s), and the total delay across all
+deadlock events never exceeded $2\%$ of the episode makespan for any agent.
+However, the worst-case fairness gap warrants attention: a high-priority agent
+persistently occupying a channel can cause unbounded delay for lower-priority
+agents if deadlocks recur. A quantitative analysis of this fairness-efficiency
+trade-off, including adaptive priority schemes and deadline-aware scheduling,
+is left to future work.
+\end{remark}
+
+\begin{remark}[Safety Guarantee and Practical Collision Rates]
+\label{rem:near-zero-collision}
+The deadlock-resolution relaxation $\Delta_{\text{relax}}$ and the other error sources of Theorem~\ref{thm:practical-safety} mean that the \emph{actual} discrete-time system may exhibit residual constraint violations bounded by $\gamma$ in~\eqref{eq:practical-safety-bound}; the nominal zero-violation guarantee of Theorem~\ref{thm:safety} applies only to the idealised continuous-time system. Three comments are in order.
+\begin{enumerate}[label=(\alph*)]
+  \item \emph{Violation does not equal collision.} $h_\theta(s_i, s_j) = \norm{p_i - p_j} - d_{\text{safe}} + \Delta h_i < 0$ need not imply physical contact, since $d_{\text{safe}}$ encodes a buffer beyond the body radii. Choosing $\Delta_{\text{relax}}$ and $\delta_{\max}$ smaller than the minimal barrier value at physical contact keeps the residual violations collision-free.
+  \item \emph{Finite duration.} By Theorem~\ref{thm:deadlock}, the relaxed phase lasts at most $N$ steps, after which the standard constraint is restored.
+  \item \emph{Empirical consistency.} The observed collision rates ($1.85\%$ in Grid2D, $0.50\%$ in UAV~3D, $0.00\%$ in Warehouse) are consistent with the bound~\eqref{eq:practical-safety-bound}: with $\Delta t = 0.1$--$0.2$\,s, $k = 0.5$, and small slack/relaxation, $\gamma$ is small, and a violation of $h_\theta$ translates into a physical collision only if the underlying distance shrinks below the body radii.
+\end{enumerate}
+\end{remark}
+
+\begin{remark}[Robustness to Model Mismatch]
+\label{rem:model-mismatch}
+The nominal guarantee of Theorem~\ref{thm:safety} assumes the exact model $\dot{s} = f(s) + g(s)\,a$. Under bounded model error $\norm{\Delta f} \leq \epsilon_f$, $\norm{\Delta g} \leq \epsilon_g$, the CBF condition certified by the QP holds for the nominal model, while the true derivative includes the perturbation terms $\frac{\partial h_\theta}{\partial s}[\Delta f(s) + \Delta g(s)\,a]$; Theorem~\ref{thm:practical-safety} makes the resulting degradation explicit via the term $L_h(\epsilon_f + u_{\max}\epsilon_g)/k$ in~\eqref{eq:practical-safety-bound}. The learned correction $\Delta h_i$ can partially compensate for model error, because $h_\theta$ is trained on trajectories of the true (imperfect) system and can absorb part of the error into the barrier shape. A systematic robustness certification that provides tight bounds on $\gamma$ for a given uncertainty class remains open; we refer to~\citet{gurriet2018hybrid,taylor2020verification} for related robust-barrier results under model uncertainty.
+\end{remark}
+
+\subsection{Convergence Analysis}
+\label{subsec:convergence}
+
+\begin{assumption}[Slater Condition]
+\label{asm:slater}
+There exists a joint policy $\bpi$ such that $C_i(\pi_i) < 0$ for all $i$; i.e., the safety constraints of Problem~\eqref{eq:global_obj}--\eqref{eq:global_constraint} are strictly feasible. This is an assumption on the \emph{RL} problem and is \emph{not} implied by Theorem~\ref{thm:feasibility}, which only guarantees the per-step feasibility of the CBF-QP.
+\end{assumption}
+
+\begin{theorem}[Convergence of the Dual Iterates]
+\label{thm:dual-convergence}
+Let $d(\lambda) = \inf_{\bpi}\, \sum_{i=1}^N \bigl[J_i(\pi_i) - \lambda_i\, C_i(\pi_i)\bigr]$ be the dual function of Problem~\eqref{eq:global_obj}--\eqref{eq:global_constraint}, and let $\bar{d}_K$ be the weighted average of the dual values along the iterates of~\eqref{eq:dual_update}. Then, for any step-size rule with $\eta_k = c/\sqrt{k+1}$,
+\begin{equation}\label{eq:dual-rate}
+  d(\lambda^\star) - \bar{d}_K \;\leq\; \frac{D^2 + G^2 \sum_{k=0}^{K-1} \eta_k^2}{2\sum_{k=0}^{K-1} \eta_k}
+  = \cO\!\left(\frac{\log K}{\sqrt{K}}\right),
+\end{equation}
+where $D$ bounds the distance of the initial dual iterate to the optimal dual set and $G$ bounds the subgradient norm. Under Assumption~\ref{asm:slater}, the primal suboptimality of the recovered policy is bounded by the duality gap $\epsilon_{\text{gap}} = p^\star - d^\star$, i.e.\ the dual convergence above transfers to the primal up to $\epsilon_{\text{gap}}$.
+\end{theorem}
+
+\begin{proof}
+\textbf{Step 1: Convexity of the dual.} The dual function $d(\lambda)$ is the pointwise infimum of affine functions in $\lambda$ and is therefore concave \citep{bertsekas2003convex}; this holds for \emph{any} primal problem, convex or not, and in particular for the non-convex RL problem of Section~\ref{sec:method}.
+
+\textbf{Step 2: Subgradient bound.} In the update~\eqref{eq:dual_update}, the constraint-cost signal is the batch-mean GAE constraint return $\hat{C}_i^k$ of Eq.~\eqref{eq:cost_gae}, which estimates the cumulative constraint cost $C_i(\pi_i^k)$: $\E[\hat{C}_i^k] = C_i(\pi_i^k)$ up to the bias of the learned cost critic. We therefore take $g^k = (\hat{C}_i^k)_i$ as a stochastic subgradient of the dual, so the analysis below holds in expectation. Because the state domain $D$ is compact and $c_i$ is bounded on $D$ (it is built from the smooth pairwise CBF), there exists $G > 0$ with $\norm{g^k} \leq G$ for all $k$.
+
+\textbf{Step 3: Standard dual subgradient analysis.} The update~\eqref{eq:dual_update} is projected subgradient ascent on the concave function $d$; the standard analysis \citep{Bertsekas2015} gives
+\begin{equation}
+  \norm{\lambda^{k+1} - \lambda^\star}^2
+  \leq \norm{\lambda^k - \lambda^\star}^2
+  - 2\eta_k\bigl(d(\lambda^\star) - d(\lambda^k)\bigr) + \eta_k^2 \norm{g^k}^2.
+\end{equation}
+Summing over $k = 0, \ldots, K-1$ and rearranging yields \eqref{eq:dual-rate}; with $\eta_k = c/\sqrt{k+1}$, $\sum_k \eta_k = \Theta(\sqrt{K})$ and $\sum_k \eta_k^2 = \Theta(\log K)$, giving the stated rate.
+
+\textbf{Step 4: Primal recovery.} The dual function satisfies $d(\lambda) \leq p^\star$ for all $\lambda \geq 0$, so the dual iterates converge to the \emph{dual} optimum, not necessarily to a primal optimum. Under the Slater condition (Assumption~\ref{asm:slater}), strong duality holds for the \emph{convexified} relaxation, and the duality gap $\epsilon_{\text{gap}} = p^\star - d^\star \geq 0$ bounds the primal suboptimality of any policy recovered from the dual optimisers. Because the original RL problem is non-convex, we do not claim $\epsilon_{\text{gap}} = 0$; the gap is data- and architecture-dependent and is measured empirically through the constraint costs reported in Section~\ref{sec:experiments}. This completes the proof.
+\end{proof}
+
+\begin{theorem}[Approximate Policy Improvement under CBF-QP Projection]
+\label{thm:policy-improvement}
+Let $\tilde{\pi}_k$ denote the composition of the nominal policy $\pi_{\theta_k}$ with the CBF-QP projection, and let $\epsilon_{\text{QP}} = \E_{s \sim \rho^{\pi_k}}\bigl[\sum_i \norm{a_i^\star - a_i^{\text{nom}}}_{P}^2\bigr]$ be the expected projection cost, where $a^\star = \mathrm{CBF\text{-}QP}(a^{\text{nom}})$ and $P \succ 0$. Under Assumption~\ref{asm:qp-cost} and a trust-region constraint on the policy update, the Lagrangian objective of the effective policy satisfies
+\begin{equation}\label{eq:approx-improvement}
+  L(\tilde{\pi}_{k+1}, \lambda) \;\geq\; L(\tilde{\pi}_k, \lambda)
+  - \cO\!\left(\sqrt{\delta}\right) - \cO\!\left(\sqrt{\epsilon_{\text{QP}}}\right),
+\end{equation}
+where $\delta$ is the trust-region radius of the policy update. When $\epsilon_{\text{QP}}$ is non-increasing along training (the content of Assumption~\ref{asm:qp-cost}), the right-hand side vanishes asymptotically.
+\end{theorem}
+
+\begin{proof}
+\textbf{Step 1: Decomposition into nominal update and projection.}
+Let $\pi_{k+1}$ be the nominal policy produced by one MAPPO-style update from $\pi_k$, and let $\tilde{\pi}_k(\cdot) = \mathrm{CBF\text{-}QP}\circ \pi_k$ be the projected policy. By the standard performance-difference bound for trust-region policy optimisation~\citep{Schulman2015},
+\begin{equation}\label{eq:nominal-bound}
+  L(\pi_{k+1}, \lambda) - L(\pi_k, \lambda)
+  \;\geq\; \cA^{\pi_k}(\pi_{k+1})
+  - \frac{4\epsilon_r\,\gamma}{(1-\gamma)^2}\,D_{\mathrm{TV}}(\pi_{k+1}\,\|\,\pi_k),
+\end{equation}
+where $\epsilon_r$ bounds the reward magnitude and $D_{\mathrm{TV}} \leq \sqrt{\delta/2}$ under the trust-region constraint. This step cites the trust-region analysis of~\citet{Schulman2015} directly; it is not a subgradient argument and is unrelated to Theorem~\ref{thm:dual-convergence}.
+
+\textbf{Step 2: Projection cost bound.}
+The difference in expected return between $\tilde{\pi}_k$ and $\pi_k$ is bounded by the expected projection cost. If the reward is $L_R$-Lipschitz in the action, then, with $\norm{a_i^\star - a_i^{\text{nom}}} \leq \lambda_{\min}(P)^{-1/2}\norm{a_i^\star - a_i^{\text{nom}}}_P$,
+\begin{equation}\label{eq:proj-bound}
+  \bigl|J(\tilde{\pi}_k) - J(\pi_k)\bigr|
+  \;\leq\; \frac{N\,L_R}{(1-\gamma)\sqrt{\lambda_{\min}(P)}}\,\sqrt{\epsilon_{\text{QP}}}.
+\end{equation}
+
+\textbf{Step 3: Combination.}
+Combining~\eqref{eq:nominal-bound} and~\eqref{eq:proj-bound} yields~\eqref{eq:approx-improvement}: the two error terms are the trust-region slack $\cO(\sqrt{\delta})$ and the projection cost $\cO(\sqrt{\epsilon_{\text{QP}}})$.
+
+\textbf{Step 4: Diminishing projection cost.}
+We now state precisely the regularity condition under which $\epsilon_{\text{QP}}$ is non-increasing, since this is a property of the joint training dynamics rather than a theorem about the QP alone.
+
+\begin{assumption}[Diminishing Projection Cost]
+\label{asm:qp-cost}
+The CBF margin $m_k(s) = \frac{\partial h_\theta}{\partial s_i}\bigl[f_i + g_i\,\pi_k(o_i)\bigr] + \alpha(h_\theta) - \bar{b}_{ij}(s)$ is non-decreasing in expectation along training, $\E_{s \sim \rho^{\pi_k}}[m_{k+1}(s)] \geq \E_{s \sim \rho^{\pi_k}}[m_k(s)]$, and the nominal policy is Lipschitz in $\theta$ with constant $L_\pi$.
+\end{assumption}
+
+Assumption~\ref{asm:qp-cost} is \emph{an assumption, not a consequence} of the previous steps; it is stated explicitly so that its verification is falsifiable. Two observations motivate it. First, the CBF loss~\eqref{eq:cbf_loss} contains the barrier-condition violation term, so gradient descent on $\cL_{\text{CBF}}$ drives $m_k(s)$ upward on the training distribution; the loss term $\cL_{\text{cond}}$ is therefore a surrogate whose decrease tracks margin growth (this loss term is logged during training as a proxy, while a direct geometric monitor of $\epsilon_{\text{QP}} = \E_{s \sim \rho^{\pi_k}}\bigl[\sum_i \norm{a_i^\star - a_i^{\text{nom}}}_P^2\bigr]$ is left to future work). Second, the bound $\epsilon_{\text{QP}} \leq \cO(\cL_{\text{CBF}})$ used informally in earlier drafts is \emph{not} a theorem (the projection distance is not a monotone function of the margin in general), so we do not claim it; instead we treat the monotonicity of $\epsilon_{\text{QP}}$ as an empirical property captured by Assumption~\ref{asm:qp-cost}. If the assumption is violated at some iteration, \eqref{eq:approx-improvement} still holds with the residual $\cO(\sqrt{\epsilon_{\text{QP}}})$ term, which bounds the possible degradation. This completes the proof.
+\end{proof}
+
+\subsection{Scalability Guarantee}
+\label{subsec:scalability}
+
+\begin{theorem}[Scalability]
+\label{thm:scalability}
+Under Assumption~\ref{asm:neighbour-bound}, the per-agent per-time-step computation and communication of DC-MARL-CBF are independent of the total number of agents $N$: both scale polynomially in the neighbourhood size $|\cN_i|$, and $|\cN_i|$ is bounded by a constant $\bar{n}(\kappa)$ that depends only on the communication radius and the minimum inter-agent separation. Moreover, under Assumption~\ref{asm:neighbour-bound}(c) (communication radius covering the one-step danger region), agents outside $\cN_i$ cannot affect the safety of agent $i$ within the current time step.
+\end{theorem}
+
+\begin{proof}
+\textbf{Step 1: Locality of the safety guarantee.}
+The pairwise CBF $h_\theta(s_i, s_j)$ and its derivative terms depend only on the local states $(s_i, s_j)$ with $j \in \cN_i$ (Section~\ref{sec:method}). By Assumption~\ref{asm:neighbour-bound}(c), any agent outside $\cN_i$ is at distance greater than $r_{\text{comm}} \geq d_{\text{safe}} + \bar{v}_{\max}\Delta t$ and can therefore reduce its distance to agent $i$ by at most $\bar{v}_{\max}\Delta t$ within one step, so it cannot enter the danger region $\{j : \norm{p_i - p_j} \leq d_{\text{safe}}\}$ in that step. Hence the pairwise guarantee of Theorem~\ref{thm:safety} over $j \in \cN_i$, applied inductively step by step, covers the interaction of agent $i$ with the rest of the system; no out-of-neighbourhood term enters the CBF-QP.
+
+\textbf{Step 2: Bounded neighbourhood size.}
+In the compact workspace $\cW \subset \R^d$ with minimum separation $d_{\min} > 0$, the number of agents within the communication radius $r_{\text{comm}}$ is bounded by
+\begin{equation}
+  |\cN_i| \;\leq\; \bar{n}(\kappa) \;=\; \left\lfloor
+  \frac{\mathrm{Vol}\bigl(\cB(r_{\text{comm}})\bigr)}
+       {\mathrm{Vol}\bigl(\cB(d_{\min}/2)\bigr)}
+  \right\rfloor,
+\end{equation}
+independent of $N$.
+
+\textbf{Step 3: Computational complexity.}
+The GNN forward pass for agent $i$ performs $L$ message-passing rounds over $|\cN_i|$ neighbours, costing $\cO(L\,|\cN_i|)$ operations. The CBF-QP~\eqref{eq:cbf_qp} is a \emph{single-constraint} projection solved in closed form (Section~\ref{sec:method}): computing the min-aggregated barrier~\eqref{eq:def-adaptive-barrier} and its gradient costs $\cO(|\cN_i|)$ (one pass over the neighbour distances), and the projection itself costs $\cO(\dim(a_i))$ arithmetic operations, so the per-agent QP cost is $\cO(|\cN_i|)$. The leading per-step cost is therefore polynomial in $|\cN_i|$ and independent of $N$ once $|\cN_i| \leq \bar{n}(\kappa)$.
+
+\textbf{Step 4: Communication complexity.}
+Each agent exchanges states with its $|\cN_i|$ neighbours per step, costing $\cO(|\cN_i|)$ messages. The dual update~\eqref{eq:dual_update} uses the per-agent constraint cost $c_i(s)$, which is computed from the pairwise barriers with neighbours in $\cN_i$ and is therefore also $\cO(|\cN_i|)$; the dual variable $\lambda_i$ is a per-agent scalar and is updated locally. Hence both computation and communication are $\cO\bigl(L\,\bar{n}(\kappa)\bigr)$ per agent per step, independent of $N$. This completes the proof.
+\end{proof}
+
+\subsection{Summary of Guarantees and Their Scope}
+\label{subsec:guarantee-summary}
+
+Table~\ref{tab:guarantees} summarises the guarantees established in this section together with the conditions under which each holds, so that the reader can map each claim to its precise scope.
+
+\begin{table}[t]
+\centering
+\caption{Summary of theoretical guarantees and their scope}
+\label{tab:guarantees}
+\small
+\begin{tabular}{p{3.6cm}p{5.6cm}p{5.6cm}}
+\toprule
+Guarantee & Holds under & Scope / limitation \\
+\midrule
+Forward invariance (Theorem~\ref{thm:safety}) & Nominal continuous-time dynamics; Assumptions~\ref{asm:neighbour-bound}, \ref{asm:safe-ctrl}; $\delta_i = 0$ throughout; CBF condition on reachable states & Idealised system only; no claims on unvisited states beyond the generalisation condition \\
+Bounded practical safety (Theorem~\ref{thm:practical-safety}) & Actual discrete-time system; bounded slack $\delta_{\max}$, relaxation $\Delta_{\text{relax}}$, neighbour-control residual $\bar{b}_{\text{res}}$, model error $\epsilon_f, \epsilon_g$ & Explicit violation bound $\gamma$; conservative, does not claim zero violation; $\gamma$ includes the current-motion gap $\bar{b}_{\text{res}}/k$ of the implemented filter \\
+QP feasibility (Theorem~\ref{thm:feasibility}) & Slack $\delta_i \geq 0$ admitted & Feasibility with $\delta_i = 0$ not guaranteed \\
+Deadlock freedom (Theorem~\ref{thm:deadlock}) & Training: dual growth + exploration; execution: priority-based backoff & At most $N$ resolution steps; yielding agent's violation bounded by $\gamma$ \\
+Dual convergence (Theorem~\ref{thm:dual-convergence}) & Concavity of the dual function (always); Slater condition (Assumption~\ref{asm:slater}) for primal transfer & Dual rate $\cO(\log K/\sqrt{K})$; holds in expectation for the stochastic subgradient, which evaluates the \emph{current} policy's constraint cost (up to critic bias) rather than the cost of the Lagrangian-minimising policy; primal gap bounded by duality gap, not zero \\
+Policy improvement (Theorem~\ref{thm:policy-improvement}) & Trust-region policy update; Assumption~\ref{asm:qp-cost} for diminishing projection cost & Approximate improvement $\ge - \cO(\sqrt{\delta} + \sqrt{\epsilon_{\text{QP}}})$ \\
+Scalability (Theorem~\ref{thm:scalability}) & Assumption~\ref{asm:neighbour-bound}; bounded workspace & Per-agent cost $\cO(L\,\bar{n}(\kappa))$, independent of $N$ \\
+\bottomrule
+\end{tabular}
+\end{table}

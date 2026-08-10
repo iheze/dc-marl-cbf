@@ -1,0 +1,69 @@
+# === Python ===
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+.eggs/
+*.egg
+.venv/
+venv/
+env/
+.python-version
+.pytest_cache/
+.mypy_cache/
+.hypothesis/
+
+# === PyTorch / TensorFlow / ML data ===
+*.pt
+*.pth
+*.ckpt
+*.h5
+*.npz
+*.npy
+*.safetensors
+
+# === Experiment outputs (too large for git) ===
+experiment_results/
+experiment_results_ablation/
+eval_log.jsonl
+train_log.jsonl
+metrics.jsonl
+aggregated.json
+metadata.json
+
+# === LaTeX build artifacts ===
+*.aux
+*.log
+*.out
+*.toc
+*.lof
+*.lot
+*.fls
+*.fdb_latexmk
+*.synctex.gz
+*.bbl
+*.blg
+*.bcf
+*.run.xml
+*-blx.bib
+*.xdv
+*.pdf
+main.pdf
+
+# === Figures ===
+figures/*.png
+figures/*.pdf
+
+# === IDE / Editor ===
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# === System ===
+*.tmp
+*.bak
